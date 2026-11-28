@@ -1493,7 +1493,9 @@ Item {
       activeIndex: root.activeRegionIndex
       hoverIndex: root.dragRegionIndex >= 0 ? root.dragRegionIndex : root.hoverRegionIndex
       activeHandle: root.dragHandle || root.hoverHandle
-      scrimColor: root.scrimColor
+      scrimColor: root.frostedBlur
+        ? Util.alpha(root.scrimColor, Math.min(0.48, root.scrimColor.a > 0 ? root.scrimColor.a : 0.48))
+        : root.scrimColor
       accentColor: root.accentColor
       bgColor: root.bgColor
       fgColor: root.fgColor
@@ -2425,7 +2427,7 @@ Item {
             required property var modelData
             required property int index
             radius: Math.min(4, root.cornerRadius)
-            color: chipHover.hovered ? root.surfaceFill : Util.alpha(root.surfaceFill, 0.92)
+            color: chipHover.hovered ? root.surfaceFill : Util.alpha(root.bgColor, root.frostedBlur ? 0.78 : 0.92)
             border.width: 1
             border.color: chipHover.hovered ? Util.alpha(root.accentColor, 0.72) : root.hairlineColor
             implicitWidth: chipRow.implicitWidth + Style.space(18)

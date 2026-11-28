@@ -497,7 +497,7 @@ def render_layer_rule_block(namespace: str = LAYER_NAMESPACE, blur: bool = False
     if blur:
         rules = [
             'pcall(function() require("default.hypr.glass")() end)',
-            f'hl.layer_rule({{ match = {{ namespace = "^{namespace}$" }}, no_anim = true, animation = "none", blur = true, ignore_alpha = 0.3 }})',
+            f'hl.layer_rule({{ match = {{ namespace = "^{namespace}$" }}, no_anim = true, animation = "none", blur = true, ignore_alpha = 0.65 }})',
             f'hl.layer_rule({{ match = {{ namespace = "^{namespace}-pin$" }}, blur = true, ignore_alpha = 0.3 }})',
         ]
     else:
