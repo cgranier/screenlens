@@ -197,39 +197,94 @@ Column {
     fill: tab.panel.cardFill
     stroke: tab.panel.cardBorder
     cornerRadius: tab.panel.cornerRadius
-    implicitHeight: Style.space(42)
+    implicitHeight: appearanceCardCol.implicitHeight
 
-    SLRoot.PlainText {
-      anchors.left: parent.left
-      anchors.leftMargin: Style.space(10)
-      anchors.verticalCenter: parent.verticalCenter
-      text: tab.strings.t("settings.section.appearance")
-      color: tab.panel.fgColor
-      font.family: tab.panel.uiFont
-      font.pixelSize: Style.font.bodySmall
-    }
+    Column {
+      id: appearanceCardCol
+      width: parent.width
 
-    Row {
-      anchors.right: parent.right
-      anchors.rightMargin: Style.space(10)
-      anchors.verticalCenter: parent.verticalCenter
-      spacing: Style.space(4)
+      Item {
+        width: parent.width
+        implicitHeight: Style.space(40)
 
-      Repeater {
-        model: [
-          { id: "system", label: tab.strings.t("settings.theme.system") },
-          { id: "dark",   label: tab.strings.t("settings.theme.dark") },
-          { id: "light",  label: tab.strings.t("settings.theme.light") }
-        ]
-        delegate: SLUi.PillOption {
-          required property var modelData
-          label: modelData.label
-          fgColor: tab.panel.fgColor
-          accentColor: tab.panel.accentColor
-          cornerRadius: tab.panel.cornerRadius
-          uiFont: tab.panel.uiFont
-          active: tab.panel.cfgVal("theme", "system") === modelData.id
-          onClicked: tab.panel.patchConfig({ theme: modelData.id })
+        SLRoot.PlainText {
+          anchors.left: parent.left
+          anchors.leftMargin: Style.space(10)
+          anchors.verticalCenter: parent.verticalCenter
+          text: tab.strings.t("settings.section.appearance")
+          color: tab.panel.fgColor
+          font.family: tab.panel.uiFont
+          font.pixelSize: Style.font.bodySmall
+        }
+
+        Row {
+          anchors.right: parent.right
+          anchors.rightMargin: Style.space(10)
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Style.space(4)
+
+          Repeater {
+            model: [
+              { id: "system", label: tab.strings.t("settings.theme.system") },
+              { id: "dark",   label: tab.strings.t("settings.theme.dark") },
+              { id: "light",  label: tab.strings.t("settings.theme.light") }
+            ]
+            delegate: SLUi.PillOption {
+              required property var modelData
+              label: modelData.label
+              fgColor: tab.panel.fgColor
+              accentColor: tab.panel.accentColor
+              cornerRadius: tab.panel.cornerRadius
+              uiFont: tab.panel.uiFont
+              active: tab.panel.cfgVal("theme", "system") === modelData.id
+              onClicked: tab.panel.patchConfig({ theme: modelData.id })
+            }
+          }
+        }
+      }
+
+      SLUi.CardDivider { width: parent.width; dividerColor: tab.panel.rowDivider }
+
+      Item {
+        width: parent.width
+        implicitHeight: Style.space(38)
+
+        Row {
+          anchors.left: parent.left
+          anchors.right: blurSwitch.left
+          anchors.leftMargin: Style.space(10)
+          anchors.rightMargin: Style.space(10)
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Style.space(6)
+
+          SLRoot.PlainText {
+            anchors.verticalCenter: parent.verticalCenter
+            text: "󰂵"
+            color: tab.panel.cfgVal("frostedBlur", false) === true ? tab.panel.accentColor : tab.panel.mutedInk
+            font.family: tab.panel.uiFont
+            font.pixelSize: Style.font.bodySmall
+          }
+
+          SLRoot.PlainText {
+            width: parent.width - Style.space(22)
+            anchors.verticalCenter: parent.verticalCenter
+            text: tab.strings.t("settings.frostedBlur")
+            color: tab.panel.secondaryInk
+            font.family: tab.panel.uiFont
+            font.pixelSize: Style.font.caption
+            elide: Text.ElideRight
+          }
+        }
+
+        Ui.ToggleSwitch {
+          id: blurSwitch
+          anchors.right: parent.right
+          anchors.rightMargin: Style.space(10)
+          anchors.verticalCenter: parent.verticalCenter
+          checked: tab.panel.cfgVal("frostedBlur", false) === true
+          foreground: tab.panel.fgColor
+          accent: tab.panel.accentColor
+          onToggled: tab.panel.setFrostedBlur(!(tab.panel.cfgVal("frostedBlur", false) === true))
         }
       }
     }

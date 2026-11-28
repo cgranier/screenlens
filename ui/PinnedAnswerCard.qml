@@ -27,6 +27,7 @@ PanelWindow {
   property int cornerRadius: Style.cornerRadius
   property string uiFont: Style.font.family
   property string themeMode: "system"
+  property bool frostedBlur: false
   property var strings: null
 
   property bool collapsed: false
@@ -173,7 +174,7 @@ PanelWindow {
     x: pinWin.cardX
     y: pinWin.cardY
     width: pinWin.cardWidth
-    color: pinWin.bgColor
+    color: pinWin.frostedBlur ? Util.alpha(pinWin.bgColor, 0.78) : pinWin.bgColor
     borderSpec: pinWin.cardBorderSpec
     radius: pinWin.cornerRadius
     padding: Style.space(10)

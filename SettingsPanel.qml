@@ -46,7 +46,7 @@ Ui.Panel {
   readonly property int cornerRadius: Style.cornerRadius
   readonly property string uiFont: Style.font.family
 
-  property string activeTab: "general" // "general" | "providers" | "tasks" | "actions" | "language"
+  property string activeTab: "general" // "general" | "providers" | "tasks" | "actions" | "language" | "about"
   readonly property var tabIds: ["general", "providers", "tasks", "actions", "language"]
 
   // Live config state loaded from 0600 ~/.config/omarchy/screenlens.json
@@ -121,7 +121,7 @@ Ui.Panel {
     function close(): void { root.close() }
     function toggle(): void { root.toggle() }
     function openTab(tabName: string): void {
-      if (root.tabIds.indexOf(tabName) !== -1) root.activeTab = tabName
+      if (root.tabIds.indexOf(tabName) !== -1 || tabName === "about") root.activeTab = tabName
       root.open()
     }
     function showPinFromFile(path: string): void { root.readEphemIntoPin(path) }
@@ -460,6 +460,24 @@ Ui.Panel {
 
   function openKeyConsole(provId) {
     Util.execArgv(["/usr/bin/python3", root.pluginDir + "/scripts/providers.py", "open-key-url", provId])
+  }
+
+  function openExternalUrl(url) {
+    var clean = String(url || "").trim()
+    if (!clean) return
+    Util.execArgv(["/usr/bin/python3", root.pluginDir + "/scripts/actions.py", "open-url", clean])
+  }
+
+  function setFrostedBlur(enabled) {
+    root.busy = true
+    frostedBlurProc.command = [
+      "/usr/bin/python3",
+      root.pluginDir + "/scripts/config.py",
+      "set-frosted-blur",
+      enabled ? "on" : "off"
+    ]
+    frostedBlurProc.running = false
+    frostedBlurProc.running = true
   }
 
   function applyKeybind() {
@@ -834,6 +852,27 @@ Ui.Panel {
   }
 
   Process {
+    id: frostedBlurProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.busy = false
+        var res = null
+        try { res = JSON.parse(text) } catch (e) { res = null }
+        if (res && res.ok) {
+          if (res.config) root.config = res.config
+          root.setStatus(
+            res.frostedBlur ? strings.t("settings.frostedBlurOn") : strings.t("settings.frostedBlurOff"),
+            false
+          )
+        } else {
+          root.setStatus((res && res.error) ? res.error : strings.t("settings.frostedBlurFailed"), true)
+        }
+      }
+    }
+  }
+
+  Process {
     id: ephemReadPinProc
     stdout: StdioCollector {
       waitForEnd: true
@@ -902,6 +941,7 @@ Ui.Panel {
     cornerRadius: root.cornerRadius
     uiFont: root.uiFont
     themeMode: root.themeMode
+    frostedBlur: root.cfgVal("frostedBlur", false) === true
     strings: strings
     onCopyRequested: function(txt) {
       Quickshell.execDetached(["wl-copy", "--", String(txt || "").slice(0, 65536)])
@@ -1298,6 +1338,13 @@ Ui.Panel {
                 panel: root
                 strings: strings
               }
+
+              SLTabs.AboutTab {
+                visible: root.activeTab === "about"
+                width: parent.width
+                panel: root
+                strings: strings
+              }
             }
           }
 
@@ -1394,7 +1441,7 @@ Ui.Panel {
               SLUi.KeyCap { anchors.verticalCenter: parent.verticalCenter; label: "Tab"; fgColor: root.fgColor; cornerRadius: root.cornerRadius; uiFont: root.uiFont }
               PlainText {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Tabs"
+                text: strings.t("settings.footerTabs")
                 color: root.mutedInk
                 font.family: root.uiFont
                 font.pixelSize: Style.font.caption
@@ -1406,7 +1453,7 @@ Ui.Panel {
               SLUi.KeyCap { anchors.verticalCenter: parent.verticalCenter; label: "c"; fgColor: root.fgColor; cornerRadius: root.cornerRadius; uiFont: root.uiFont }
               PlainText {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Capture"
+                text: strings.t("settings.footerCapture")
                 color: root.mutedInk
                 font.family: root.uiFont
                 font.pixelSize: Style.font.caption
@@ -1418,7 +1465,7 @@ Ui.Panel {
               SLUi.KeyCap { anchors.verticalCenter: parent.verticalCenter; label: "Esc"; fgColor: root.fgColor; cornerRadius: root.cornerRadius; uiFont: root.uiFont }
               PlainText {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Close"
+                text: strings.t("settings.footerClose")
                 color: root.mutedInk
                 font.family: root.uiFont
                 font.pixelSize: Style.font.caption
@@ -1431,12 +1478,62 @@ Ui.Panel {
             anchors.bottom: parent.bottom
             spacing: Style.space(6)
 
-            PlainText {
+            // Clickable About & version pill (keeps the 5-tab top strip uncrowded)
+            Rectangle {
+              id: aboutChip
               anchors.verticalCenter: parent.verticalCenter
-              text: "v" + String((root.manifest && root.manifest.version) || "0.9.2")
-              color: Util.alpha(root.fgColor, 0.38)
-              font.family: root.uiFont
-              font.pixelSize: Style.font.caption
+              radius: Math.min(3, root.cornerRadius)
+              color: root.activeTab === "about"
+                ? Util.alpha(root.accentColor, 0.16)
+                : (aboutHover.hovered ? root.hoverFill : "transparent")
+              border.width: 1
+              border.color: root.activeTab === "about"
+                ? Util.alpha(root.accentColor, 0.50)
+                : (aboutHover.hovered ? Util.alpha(root.fgColor, 0.24) : "transparent")
+              implicitWidth: aboutChipRow.implicitWidth + Style.space(10)
+              implicitHeight: Style.space(17)
+
+              Row {
+                id: aboutChipRow
+                anchors.centerIn: parent
+                spacing: Style.space(4)
+
+                PlainText {
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "󰋽"
+                  color: root.activeTab === "about"
+                    ? root.accentColor
+                    : (aboutHover.hovered ? root.secondaryInk : Util.alpha(root.fgColor, 0.42))
+                  font.family: root.uiFont
+                  font.pixelSize: Style.font.caption
+                }
+
+                PlainText {
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "v" + String((root.manifest && root.manifest.version) || "0.9.2")
+                  color: root.activeTab === "about"
+                    ? root.fgColor
+                    : (aboutHover.hovered ? root.secondaryInk : Util.alpha(root.fgColor, 0.42))
+                  font.family: root.uiFont
+                  font.pixelSize: Style.font.caption
+                  font.bold: root.activeTab === "about"
+                }
+              }
+
+              HoverHandler { id: aboutHover; cursorShape: Qt.PointingHandCursor }
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                  root.activeTab = (root.activeTab === "about") ? "general" : "about"
+                  bodyFlick.contentY = 0
+                }
+              }
+
+              Ui.PanelToolTip {
+                visible: aboutHover.hovered
+                text: strings.t("settings.aboutTooltip")
+              }
             }
 
             // Reel-inspired compact update cue chip (click to check/update, or Shift+U)

@@ -241,6 +241,7 @@ DEFAULT_CONFIG = {
     "voiceKeybind": "SUPER + ALT + V",
     "voiceAutoSubmit": True,
     "theme": "system",
+    "frostedBlur": False,
     "defaultMode": "lasso",
     "maxImageDim": 1920,
     "autoCheckUpdates": True,
@@ -324,6 +325,7 @@ def normalize_config(raw: dict | None) -> dict:
     except (TypeError, ValueError):
         dim = 1920
     cfg["maxImageDim"] = max(512, min(3840, dim))
+    cfg["frostedBlur"] = bool(cfg.get("frostedBlur", False))
     cfg["autoCheckUpdates"] = bool(cfg.get("autoCheckUpdates", True))
     cfg["smartActionsEnabled"] = bool(cfg.get("smartActionsEnabled", True))
     cfg["quickChips"] = normalize_quick_chips(cfg.get("quickChips"))
@@ -491,18 +493,21 @@ def read_voice_keybind_from_bindings(bindings_path: str = BINDINGS_PATH) -> str:
     return match.group(1) if match else ""
 
 
-def render_layer_rule_block(namespace: str = LAYER_NAMESPACE) -> str:
-    return "\n".join(
-        [
-            LAYER_BLOCK_BEGIN,
-            f'hl.layer_rule({{ match = {{ namespace = "{namespace}" }}, no_anim = true, animation = "none" }})',
-            LAYER_BLOCK_END,
+def render_layer_rule_block(namespace: str = LAYER_NAMESPACE, blur: bool = False) -> str:
+    if blur:
+        rules = [
+            f'hl.layer_rule({{ match = {{ namespace = "{namespace}" }}, no_anim = true, animation = "none", blur = true, ignore_alpha = 0.3 }})',
+            f'hl.layer_rule({{ match = {{ namespace = "{namespace}-pin" }}, blur = true, ignore_alpha = 0.3 }})',
         ]
-    )
+    else:
+        rules = [
+            f'hl.layer_rule({{ match = {{ namespace = "{namespace}" }}, no_anim = true, animation = "none" }})',
+        ]
+    return "\n".join([LAYER_BLOCK_BEGIN, *rules, LAYER_BLOCK_END])
 
 
-def apply_layer_rule_text(existing: str, namespace: str = LAYER_NAMESPACE) -> str:
-    block = render_layer_rule_block(namespace)
+def apply_layer_rule_text(existing: str, namespace: str = LAYER_NAMESPACE, blur: bool = False) -> str:
+    block = render_layer_rule_block(namespace, blur=blur)
     begin_idx = existing.find(LAYER_BLOCK_BEGIN)
     end_idx = existing.find(LAYER_BLOCK_END)
     if begin_idx != -1 and end_idx != -1 and end_idx > begin_idx:
@@ -519,6 +524,7 @@ def ensure_layer_rule(
     hyprland_path: str = HYPRLAND_PATH,
     namespace: str = LAYER_NAMESPACE,
     reload_hyprland: bool = True,
+    blur: bool = False,
 ) -> dict:
     existing = ""
     had_file = os.path.isfile(hyprland_path)
@@ -526,9 +532,9 @@ def ensure_layer_rule(
         with open(hyprland_path, "r", encoding="utf-8") as f:
             existing = f.read()
 
-    updated = apply_layer_rule_text(existing, namespace=namespace)
+    updated = apply_layer_rule_text(existing, namespace=namespace, blur=blur)
     if updated == existing:
-        return {"ok": True, "changed": False, "namespace": namespace, "backup": ""}
+        return {"ok": True, "changed": False, "namespace": namespace, "blur": bool(blur), "backup": ""}
 
     backup_path = ""
     if had_file:
@@ -557,7 +563,33 @@ def ensure_layer_rule(
                 subprocess.run(["hyprctl", "reload"], capture_output=True, timeout=10)
             raise RuntimeError(f"Hyprland rejected layer rule (rolled back): {err_msg}")
 
-    return {"ok": True, "changed": True, "namespace": namespace, "backup": backup_path}
+    return {"ok": True, "changed": True, "namespace": namespace, "blur": bool(blur), "backup": backup_path}
+
+
+def set_frosted_blur(
+    enabled: bool,
+    hyprland_path: str = HYPRLAND_PATH,
+    config_path: str = CONFIG_PATH,
+    namespace: str = LAYER_NAMESPACE,
+    reload_hyprland: bool = True,
+) -> dict:
+    flag = bool(enabled)
+    layer_res = ensure_layer_rule(
+        hyprland_path=hyprland_path,
+        namespace=namespace,
+        reload_hyprland=reload_hyprland,
+        blur=flag,
+    )
+    cfg = load_config(config_path)
+    cfg["frostedBlur"] = flag
+    saved = save_config(cfg, config_path)
+    return {
+        "ok": True,
+        "frostedBlur": flag,
+        "changed": bool(layer_res.get("changed")),
+        "backup": layer_res.get("backup", ""),
+        "config": redact_config(saved),
+    }
 
 
 def validate_hyprland() -> tuple[bool, str]:
@@ -671,6 +703,12 @@ def main() -> int:
 
     p_layer = sub.add_parser("ensure-layer-rule")
     p_layer.add_argument("--no-reload", action="store_true")
+    p_layer.add_argument("--blur", dest="blur", action="store_true", default=None)
+    p_layer.add_argument("--no-blur", dest="blur", action="store_false")
+
+    p_blur = sub.add_parser("set-frosted-blur")
+    p_blur.add_argument("state", choices=["on", "off", "true", "false", "1", "0"])
+    p_blur.add_argument("--no-reload", action="store_true")
 
     sub.add_parser("get-keybind")
 
@@ -723,9 +761,11 @@ def main() -> int:
 
         if args.cmd == "set-keybind":
             if args.ensure_layer_rule:
+                cur_blur = bool(load_config(args.config).get("frostedBlur", False))
                 ensure_layer_rule(
                     hyprland_path=args.hyprland,
                     reload_hyprland=False,
+                    blur=cur_blur,
                 )
             res = set_keybind(
                 args.chord,
@@ -739,9 +779,11 @@ def main() -> int:
 
         if args.cmd == "set-voice-keybind":
             if args.ensure_layer_rule:
+                cur_blur = bool(load_config(args.config).get("frostedBlur", False))
                 ensure_layer_rule(
                     hyprland_path=args.hyprland,
                     reload_hyprland=False,
+                    blur=cur_blur,
                 )
             current_main = read_keybind_from_bindings(args.bindings) or load_config(args.config).get("keybind") or DEFAULT_CONFIG["keybind"]
             target_voice = "" if args.clear else args.chord
@@ -758,8 +800,21 @@ def main() -> int:
             return 0
 
         if args.cmd == "ensure-layer-rule":
+            use_blur = bool(load_config(args.config).get("frostedBlur", False)) if args.blur is None else bool(args.blur)
             res = ensure_layer_rule(
                 hyprland_path=args.hyprland,
+                reload_hyprland=not args.no_reload,
+                blur=use_blur,
+            )
+            print(json.dumps(res), flush=True)
+            return 0
+
+        if args.cmd == "set-frosted-blur":
+            enabled = args.state in ("on", "true", "1")
+            res = set_frosted_blur(
+                enabled=enabled,
+                hyprland_path=args.hyprland,
+                config_path=args.config,
                 reload_hyprland=not args.no_reload,
             )
             print(json.dumps(res), flush=True)

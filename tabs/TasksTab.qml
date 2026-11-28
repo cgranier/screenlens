@@ -10,11 +10,11 @@ Column {
   required property var panel
   required property var strings
 
-  spacing: Style.space(10)
+  spacing: Style.space(7)
   readonly property bool taskRoutingOn: !!(tab.panel.config && tab.panel.config.taskRouting && tab.panel.config.taskRouting.enabled)
 
   SLUi.SectionLabel {
-    text: "PER-TASK ROUTING"
+    text: tab.strings.t("settings.section.taskRouting").toUpperCase()
     labelColor: tab.panel.mutedInk
     uiFont: tab.panel.uiFont
   }
@@ -32,7 +32,7 @@ Column {
 
       Item {
         width: parent.width
-        implicitHeight: Style.space(40)
+        implicitHeight: Style.space(34)
 
         SLRoot.PlainText {
           id: routingLabel
@@ -46,6 +46,7 @@ Column {
           font.family: tab.panel.uiFont
           font.pixelSize: Style.font.bodySmall
           font.bold: true
+          elide: Text.ElideRight
         }
 
         Ui.ToggleSwitch {
@@ -78,28 +79,34 @@ Column {
 
           SLUi.CardDivider { width: parent.width; dividerColor: tab.panel.rowDivider }
 
-          Column {
-            width: parent.width - Style.space(20)
-            x: Style.space(10)
-            topPadding: Style.space(8)
-            bottomPadding: Style.space(8)
-            spacing: Style.space(5)
-
-            SLRoot.PlainText {
-              text: taskRowDelegate.modelData.label
-              color: tab.panel.secondaryInk
-              font.family: tab.panel.uiFont
-              font.pixelSize: Style.font.caption
-              font.bold: true
-            }
+          Item {
+            width: parent.width
+            implicitHeight: taskPickRow.implicitHeight + Style.space(10)
 
             Row {
               id: taskPickRow
-              width: parent.width
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: Style.space(10)
+              anchors.rightMargin: Style.space(10)
               spacing: Style.space(6)
+              readonly property real labelColWidth: Style.space(116)
+              readonly property real pickersWidth: Math.max(Style.space(180), width - labelColWidth - spacing * 2)
+
+              SLRoot.PlainText {
+                width: taskPickRow.labelColWidth
+                anchors.verticalCenter: parent.verticalCenter
+                text: taskRowDelegate.modelData.label
+                color: tab.panel.secondaryInk
+                font.family: tab.panel.uiFont
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                elide: Text.ElideRight
+              }
 
               Ui.Dropdown {
-                width: (taskPickRow.width - taskPickRow.spacing) * 0.42
+                width: taskPickRow.pickersWidth * 0.40
                 showLabel: false
                 value: tab.panel.taskProviderValue(taskRowDelegate.modelData.key)
                 options: [
@@ -120,7 +127,7 @@ Column {
               }
 
               Ui.Dropdown {
-                width: (taskPickRow.width - taskPickRow.spacing) * 0.58
+                width: taskPickRow.pickersWidth * 0.60
                 showLabel: false
                 value: tab.panel.taskModelValue(taskRowDelegate.modelData.key)
                 options: tab.panel.taskModelOptions(taskRowDelegate.modelData.key)
@@ -149,15 +156,15 @@ Column {
     fill: tab.panel.cardFill
     stroke: tab.panel.cardBorder
     cornerRadius: tab.panel.cornerRadius
-    implicitHeight: handoffCardCol.implicitHeight + Style.space(16)
+    implicitHeight: handoffCardCol.implicitHeight + Style.space(12)
 
     Column {
       id: handoffCardCol
       anchors.left: parent.left
       anchors.right: parent.right
       anchors.top: parent.top
-      anchors.margins: Style.space(8)
-      spacing: Style.space(5)
+      anchors.margins: Style.space(6)
+      spacing: Style.space(4)
 
       Ui.Dropdown {
         width: parent.width

@@ -493,6 +493,48 @@ class ScreenLensTests(unittest.TestCase):
             # Avoid QML Canvas FBO black-screen regressions across Wayland surface remaps.
             self.assertIsNone(re.search(r"(?<![A-Za-z0-9_])Canvas\s*\{", qml), f"{rel}: Found Canvas block")
 
+    def test_i18n_catalogs_key_and_placeholder_parity(self):
+        i18n_dir = os.path.join(ROOT_DIR, "i18n")
+        en_path = os.path.join(i18n_dir, "en.json")
+        with open(en_path, "r", encoding="utf-8") as f:
+            en_catalog = json.load(f)
+        self.assertIsInstance(en_catalog, dict)
+        self.assertGreater(len(en_catalog), 100)
+
+        locale_files = sorted(fn for fn in os.listdir(i18n_dir) if fn.endswith(".json") and fn != "en.json")
+        self.assertGreaterEqual(len(locale_files), 4, f"Expected multi-language catalogs, found {locale_files}")
+
+        placeholder_re = re.compile(r"%[0-9]+|\{\{[A-Za-z0-9_]+\}\}")
+        for fname in locale_files:
+            with open(os.path.join(i18n_dir, fname), "r", encoding="utf-8") as f:
+                cat = json.load(f)
+            self.assertEqual(
+                set(cat.keys()),
+                set(en_catalog.keys()),
+                f"{fname}: key mismatch (missing={set(en_catalog) - set(cat)}, extra={set(cat) - set(en_catalog)})",
+            )
+            for key, en_val in en_catalog.items():
+                val = cat[key]
+                if isinstance(en_val, dict):
+                    self.assertIsInstance(val, dict, f"{fname}[{key}] must be a plural object")
+                    self.assertEqual(set(val.keys()), set(en_val.keys()), f"{fname}[{key}] plural keys mismatch")
+                    for form, en_form in en_val.items():
+                        self.assertIsInstance(val[form], str)
+                        self.assertTrue(val[form].strip(), f"{fname}[{key}][{form}] must not be empty")
+                        self.assertEqual(
+                            sorted(placeholder_re.findall(val[form])),
+                            sorted(placeholder_re.findall(en_form)),
+                            f"{fname}[{key}][{form}] placeholder mismatch",
+                        )
+                else:
+                    self.assertIsInstance(val, str, f"{fname}[{key}] must be a string")
+                    self.assertTrue(val.strip(), f"{fname}[{key}] must not be empty")
+                    self.assertEqual(
+                        sorted(placeholder_re.findall(val)),
+                        sorted(placeholder_re.findall(en_val)),
+                        f"{fname}[{key}] placeholder mismatch",
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()
