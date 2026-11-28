@@ -163,6 +163,8 @@ Item {
     urgent: Commons.Color.urgent
   })
   readonly property color bgColor: resolvedPalette.background
+  readonly property bool frostedBlur: !!(root.userConfig && root.userConfig.frostedBlur === true)
+  readonly property color surfaceFill: root.frostedBlur ? Util.alpha(bgColor, 0.82) : bgColor
   readonly property color fgColor: resolvedPalette.text
   readonly property color accentColor: resolvedPalette.accent
   readonly property color urgentColor: resolvedPalette.urgent
@@ -1491,7 +1493,9 @@ Item {
       activeIndex: root.activeRegionIndex
       hoverIndex: root.dragRegionIndex >= 0 ? root.dragRegionIndex : root.hoverRegionIndex
       activeHandle: root.dragHandle || root.hoverHandle
-      scrimColor: root.scrimColor
+      scrimColor: root.frostedBlur
+        ? Util.alpha(root.scrimColor, Math.min(0.48, root.scrimColor.a > 0 ? root.scrimColor.a : 0.48))
+        : root.scrimColor
       accentColor: root.accentColor
       bgColor: root.bgColor
       fgColor: root.fgColor
@@ -1584,7 +1588,7 @@ Item {
       id: selectionBar
       readonly property var anchorBounds: root.selectedTextBounds || root.selectionRect
       visible: !!anchorBounds && !root.draggingCanvas
-      color: root.bgColor
+      color: root.surfaceFill
       borderSpec: root.cardBorderSpec
       radius: root.cornerRadius
       padding: Style.spacing.xs
@@ -1720,7 +1724,7 @@ Item {
       anchors.top: parent.top
       anchors.topMargin: Math.max(Style.gapsOut, Style.space(16))
       anchors.horizontalCenter: parent.horizontalCenter
-      color: root.bgColor
+      color: root.surfaceFill
       borderSpec: root.cardBorderSpec
       radius: root.cornerRadius
       padding: Style.spacing.xs
@@ -1898,7 +1902,7 @@ Item {
         id: toastPill
         visible: root.toastMessage.length > 0
         anchors.horizontalCenter: parent.horizontalCenter
-        color: root.bgColor
+        color: root.surfaceFill
         borderSpec: Border.flat(Util.alpha(root.accentColor, 0.45), 1)
         radius: root.cornerRadius
         padding: Style.spacing.xs
@@ -1936,7 +1940,7 @@ Item {
         id: answerCard
         visible: root.messages.length > 0 || root.streaming || root.errorMessage.length > 0
         width: parent.width
-        color: root.bgColor
+        color: root.surfaceFill
         borderSpec: root.cardBorderSpec
         radius: root.cornerRadius
         padding: Style.spacing.panelPadding
@@ -2423,7 +2427,7 @@ Item {
             required property var modelData
             required property int index
             radius: Math.min(4, root.cornerRadius)
-            color: chipHover.hovered ? root.bgColor : Util.alpha(root.bgColor, 0.92)
+            color: chipHover.hovered ? root.surfaceFill : Util.alpha(root.bgColor, root.frostedBlur ? 0.78 : 0.92)
             border.width: 1
             border.color: chipHover.hovered ? Util.alpha(root.accentColor, 0.72) : root.hairlineColor
             implicitWidth: chipRow.implicitWidth + Style.space(18)
@@ -2475,7 +2479,7 @@ Item {
       Ui.BorderSurface {
         id: promptBar
         width: parent.width
-        color: root.bgColor
+        color: root.surfaceFill
         borderSpec: root.cardBorderSpec
         radius: root.cornerRadius
         padding: Style.spacing.md

@@ -9,6 +9,7 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_ID=$(jq -r '.id' "$ROOT_DIR/manifest.json")
 ASSUME_YES=0
 SKIP_BINDS=0
+FROSTED_BLUR=0
 DEFAULT_KEYBIND="SUPER + ALT + A"
 
 while (( $# > 0 )); do
@@ -21,13 +22,18 @@ while (( $# > 0 )); do
       SKIP_BINDS=1
       shift
       ;;
+    --blur)
+      FROSTED_BLUR=1
+      shift
+      ;;
     -h|--help)
       cat <<USAGE
-Usage: $(basename "$0") [--yes] [--no-binds]
+Usage: $(basename "$0") [--yes] [--no-binds] [--blur]
 
 Checks ScreenLens dependencies, optionally installs missing Arch packages via
 omarchy pkg add, and adds the managed Hyprland shortcut ($DEFAULT_KEYBIND) and
 layer rule (with automatic backup and hyprctl validation).
+Pass --blur to opt into frosted-glass Hyprland backdrop blur for ScreenLens.
 USAGE
       exit 0
       ;;
@@ -110,7 +116,11 @@ if (( ! SKIP_BINDS )); then
   echo "  - Adds a fenced block to ~/.config/hypr/bindings.lua ($DEFAULT_KEYBIND -> $PLUGIN_ID)"
   echo "  - Adds a fenced no_anim layer rule to ~/.config/hypr/hyprland.lua (prevents layer-fade flicker)"
   if confirm "Apply managed Hyprland keybind ($DEFAULT_KEYBIND) and layer rule?"; then
-    python3 "$ROOT_DIR/scripts/config.py" ensure-layer-rule --no-reload >/dev/null
+    if (( FROSTED_BLUR )); then
+      python3 "$ROOT_DIR/scripts/config.py" set-frosted-blur on --no-reload >/dev/null
+    else
+      python3 "$ROOT_DIR/scripts/config.py" ensure-layer-rule --no-reload >/dev/null
+    fi
     python3 "$ROOT_DIR/scripts/config.py" set-keybind "$DEFAULT_KEYBIND"
     echo "Applied Hyprland binding ($DEFAULT_KEYBIND) and layer rule."
   else

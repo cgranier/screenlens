@@ -104,8 +104,103 @@ class ConfigBackendTests(unittest.TestCase):
         self.assertIn(config_mod.LAYER_BLOCK_BEGIN, updated)
         self.assertIn(config_mod.LAYER_BLOCK_END, updated)
         self.assertIn('namespace = "screenlens"', updated)
+        self.assertNotIn("blur = true", updated)
         self.assertNotIn("carlos-screenlens", updated)
         self.assertEqual(config_mod.apply_layer_rule_text(updated), updated)
+
+        # Opt-in frosted-glass blur enables Omarchy's glass preset and adds blur + ignore_alpha
+        # (overlay uses ignore_alpha=0.65 so the dim selection scrim stays crisp for Shift+drag)
+        blurred = config_mod.apply_layer_rule_text(updated, blur=True)
+        self.assertIn('require("default.hypr.glass")()', blurred)
+        self.assertIn('namespace = "^screenlens$"', blurred)
+        self.assertIn("blur = true, ignore_alpha = 0.65", blurred)
+        self.assertIn('namespace = "^screenlens-pin$"', blurred)
+        self.assertIn("blur = true, ignore_alpha = 0.3", blurred)
+        self.assertEqual(config_mod.apply_layer_rule_text(blurred, blur=True), blurred)
+        # Turning blur back off restores the clean no_anim rule in place
+        unblurred = config_mod.apply_layer_rule_text(blurred, blur=False)
+        self.assertEqual(unblurred, updated)
+
+    def test_set_frosted_blur_cli_and_keybind_preserves_blur(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bindings = os.path.join(tmp, "bindings.lua")
+            hyprland = os.path.join(tmp, "hyprland.lua")
+            cfg = os.path.join(tmp, "screenlens.json")
+            with open(hyprland, "w", encoding="utf-8") as f:
+                f.write('require("default.hypr.omarchy")\n')
+
+            proc_on = subprocess.run(
+                [
+                    "python3",
+                    os.path.join(ROOT_DIR, "scripts/config.py"),
+                    "--config",
+                    cfg,
+                    "--hyprland",
+                    hyprland,
+                    "set-frosted-blur",
+                    "on",
+                    "--no-reload",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            res_on = json.loads(proc_on.stdout)
+            self.assertTrue(res_on["ok"])
+            self.assertTrue(res_on["frostedBlur"])
+            self.assertTrue(config_mod.load_config(cfg)["frostedBlur"])
+            with open(hyprland, "r", encoding="utf-8") as f:
+                hl_on = f.read()
+            self.assertIn('require("default.hypr.glass")()', hl_on)
+            self.assertIn("blur = true, ignore_alpha = 0.65", hl_on)
+            self.assertIn('namespace = "^screenlens-pin$"', hl_on)
+            self.assertIn("blur = true, ignore_alpha = 0.3", hl_on)
+
+            # Updating a keybind with --ensure-layer-rule preserves frostedBlur=True
+            subprocess.run(
+                [
+                    "python3",
+                    os.path.join(ROOT_DIR, "scripts/config.py"),
+                    "--config",
+                    cfg,
+                    "--bindings",
+                    bindings,
+                    "--hyprland",
+                    hyprland,
+                    "set-keybind",
+                    "super + alt + k",
+                    "--ensure-layer-rule",
+                    "--no-reload",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            with open(hyprland, "r", encoding="utf-8") as f:
+                self.assertIn("blur = true, ignore_alpha = 0.65", f.read())
+
+            proc_off = subprocess.run(
+                [
+                    "python3",
+                    os.path.join(ROOT_DIR, "scripts/config.py"),
+                    "--config",
+                    cfg,
+                    "--hyprland",
+                    hyprland,
+                    "set-frosted-blur",
+                    "off",
+                    "--no-reload",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            res_off = json.loads(proc_off.stdout)
+            self.assertTrue(res_off["ok"])
+            self.assertFalse(res_off["frostedBlur"])
+            self.assertFalse(config_mod.load_config(cfg)["frostedBlur"])
+            with open(hyprland, "r", encoding="utf-8") as f:
+                self.assertNotIn("blur = true", f.read())
 
     def test_set_keybind_cli_no_reload(self):
         with tempfile.TemporaryDirectory() as tmp:

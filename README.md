@@ -30,11 +30,12 @@ Summon ScreenLens over any window or workspace, circle or box one or more region
   - Falls back automatically to your **Omarchy CLI Agent** (`claude`, `codex`, `agy`, `opencode`, `grok`, `gemini`, or your Omarchy default) when no direct API key is configured.
   - **Continue in Agent (`Ctrl+Shift+Enter`):** Hands the screenshot, cropped region, selected OCR text, and conversation history to your chosen CLI agent in a terminal.
 - **Native Tabbed Settings Panel:** Left-click the bar widget (or click the gear icon inside the overlay) to configure:
-  - **General:** Managed Hyprland keybinds (`Super + Alt + A` & Voice Ask `Super + Alt + V`, with backup + `hyprctl` validation & rollback), default selection mode, theme (`System` / `Dark` / `Light` preserving your live Omarchy accent), and max image dimension.
+  - **General:** Managed Hyprland keybinds (`Super + Alt + A` & Voice Ask `Super + Alt + V`, with backup + `hyprctl` validation & rollback), default selection mode, theme (`System` / `Dark` / `Light` preserving your live Omarchy accent), opt-in **Frosted-glass blur** (managed Hyprland layer rule), and max image dimension.
   - **Providers:** Manage API keys (with direct links to provider key pages), discover live available models, select models, and run connection tests.
   - **Tasks:** Optional per-task provider/model routing (**General**, **Vision / Crop**, **Selected Text**, **Translate**) plus a dedicated **Continue in Agent** CLI selector.
   - **Actions:** Customize your 4 quick-action chips (`Alt+1..4`) with 1-click presets, custom icons, prompt templates (`{{language}}`), and task routing, plus toggle contextual smart pills.
-  - **Language & OCR:** Pick your default translation language, toggle active Tesseract OCR packs, and install additional Arch `tesseract-data-*` packs directly from Settings.
+  - **Language & OCR:** Pick your default translation language, toggle active Tesseract OCR packs, and install additional Arch `tesseract-data-*` packs directly from Settings. (ScreenLens UI also ships localized catalogs for English, Spanish, French, German, and Portuguese following Omarchy's language setting.)
+  - **About:** Click the version badge in the footer for project links, update checks, license/privacy summary, and support link.
 
 ## Screenshots
 
@@ -131,6 +132,8 @@ For local development installs from a working checkout:
 ./bin/install
 ```
 
-## License
+## License & Support
 
 MIT — see [LICENSE](LICENSE).
+
+ScreenLens is free, open-source software built for Omarchy. If it saves you time, you can [buy me a coffee](https://buymeacoffee.com/cgranier).
