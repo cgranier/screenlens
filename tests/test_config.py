@@ -108,10 +108,11 @@ class ConfigBackendTests(unittest.TestCase):
         self.assertNotIn("carlos-screenlens", updated)
         self.assertEqual(config_mod.apply_layer_rule_text(updated), updated)
 
-        # Opt-in frosted-glass blur adds blur + ignore_alpha for overlay & pin layers cleanly
+        # Opt-in frosted-glass blur enables Omarchy's glass preset and adds blur + ignore_alpha
         blurred = config_mod.apply_layer_rule_text(updated, blur=True)
+        self.assertIn('require("default.hypr.glass")()', blurred)
         self.assertIn("blur = true, ignore_alpha = 0.3", blurred)
-        self.assertIn('namespace = "screenlens-pin"', blurred)
+        self.assertIn('namespace = "^screenlens-pin$"', blurred)
         self.assertEqual(config_mod.apply_layer_rule_text(blurred, blur=True), blurred)
         # Turning blur back off restores the clean no_anim rule in place
         unblurred = config_mod.apply_layer_rule_text(blurred, blur=False)
@@ -147,8 +148,9 @@ class ConfigBackendTests(unittest.TestCase):
             self.assertTrue(config_mod.load_config(cfg)["frostedBlur"])
             with open(hyprland, "r", encoding="utf-8") as f:
                 hl_on = f.read()
+            self.assertIn('require("default.hypr.glass")()', hl_on)
             self.assertIn("blur = true, ignore_alpha = 0.3", hl_on)
-            self.assertIn('namespace = "screenlens-pin"', hl_on)
+            self.assertIn('namespace = "^screenlens-pin$"', hl_on)
 
             # Updating a keybind with --ensure-layer-rule preserves frostedBlur=True
             subprocess.run(
