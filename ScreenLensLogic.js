@@ -1457,14 +1457,41 @@ function _evalEpochUtility(clean, nowDate) {
 }
 
 function _evalCronUtility(clean) {
-  var parts = clean.split(/\s+/)
-  if (parts.length !== 5) return null
+  var rawParts = clean.split(/\s+/)
+  if (rawParts.length !== 5) return null
+  var parts = []
+  var hadRealStarOrSlash = false
+  var ocrWildcardCount = 0
+  for (var p = 0; p < 5; p++) {
+    var tok = rawParts[p]
+    if (tok.indexOf("*") !== -1 || tok.indexOf("/") !== -1) hadRealStarOrSlash = true
+    // Tesseract frequently OCRs monospace '*' as 'x', '×', or '+' and '*/N' as '%/N' or 'x/N'.
+    if (/^[xX×+]$/.test(tok)) {
+      tok = "*"
+      ocrWildcardCount++
+    } else if (/^[xX×%+¥]\/(\d{1,2})$/.test(tok)) {
+      tok = "*/" + tok.slice(2)
+      hadRealStarOrSlash = true
+    }
+    parts.push(tok)
+  }
   var fieldRe = /^(\*|\d{1,2}|\*\/\d{1,2}|\d{1,2}-\d{1,2}|\d{1,2}(?:,\d{1,2})+)$/
+  var wildOrStepCount = 0
   for (var i = 0; i < 5; i++) {
     if (!fieldRe.test(parts[i])) return null
+    if (parts[i] === "*" || parts[i].indexOf("*/") === 0) wildOrStepCount++
   }
-  // Must contain at least one wildcard/step so plain 5-number rows don't trigger
-  if (clean.indexOf("*") === -1 && clean.indexOf("/") === -1) return null
+  if (wildOrStepCount === 0) return null
+  // Guard against 3D dimensions like "10 x 20 x 5": if wildcards came solely from OCR 'x'
+  // (no real '*' or '/'), require adjacent wildcards or a range/step in the remaining fields.
+  if (!hadRealStarOrSlash && ocrWildcardCount > 0) {
+    var hasAdjacentWild = false
+    for (var a = 0; a < 4; a++) {
+      if (parts[a] === "*" && parts[a + 1] === "*") hasAdjacentWild = true
+    }
+    if (!hasAdjacentWild) return null
+  }
+  var normalizedCron = parts.join(" ")
   var min = parts[0], hr = parts[1], dom = parts[2], mon = parts[3], dow = parts[4]
   function inRange(val, lo, hi) {
     if (val === "*") return true
@@ -1519,7 +1546,7 @@ function _evalCronUtility(clean) {
     icon: "󰅐",
     label: summary,
     copyValue: summary,
-    detail: "Cron " + clean + " · " + summary
+    detail: "Cron " + normalizedCron + " · " + summary
   }
 }
 

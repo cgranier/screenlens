@@ -537,6 +537,10 @@ assert.equal(cron3.label, "Every 6h")
 assert.equal(plain(sandbox.evaluateLocalUtility("• 30 9 * * 1-5")).label, "Mon–Fri at 09:30")
 assert.equal(plain(sandbox.evaluateLocalUtility("+ */5 * * * *")).label, "Every 5 min")
 assert.equal(plain(sandbox.evaluateLocalUtility("30 9 ∗ ∗ 1–5")).label, "Mon–Fri at 09:30")
+// Real Tesseract OCR confusions on monospace '*' -> 'x' and '*/N' -> '%/N'
+assert.equal(plain(sandbox.evaluateLocalUtility("30 9 x x 1-5")).label, "Mon–Fri at 09:30")
+assert.equal(plain(sandbox.evaluateLocalUtility("0 %/6 x x *")).label, "Every 6h")
+assert.equal(sandbox.evaluateLocalUtility("10 x 20 x 5"), null, "3D dimensions must not trigger cron")
 assert.equal(sandbox.evaluateLocalUtility("99 99 * * *"), null)
 
 const cidr = plain(sandbox.evaluateLocalUtility("10.0.0.42/24"))
