@@ -166,44 +166,18 @@ def parse_tsv(tsv_text: str) -> list[dict]:
     return words
 
 
-def is_dark_region(image_path: str, crop: tuple[int, int, int, int] | None = None) -> bool:
-    """Fast luminance probe (<30ms) to detect dark-mode backgrounds for OCR negation."""
-    cmd = ["magick", image_path]
-    if crop is not None:
-        x, y, w, h = crop
-        cmd.extend(["-crop", f"{w}x{h}+{x}+{y}", "+repage"])
-    cmd.extend(["-resize", "64x64!", "-colorspace", "Gray", "-format", "%[fx:mean]", "info:"])
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-        if proc.returncode == 0 and proc.stdout.strip():
-            return float(proc.stdout.strip()) < 0.5
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        pass
-    return False
-
-
 def cropped_png_bytes(
     image_path: str,
     crop: tuple[int, int, int, int],
     upscale: bool = False,
-    enhance: bool = False,
 ) -> bytes:
     x, y, w, h = crop
     geometry = f"{w}x{h}+{x}+{y}"
     cmd = ["magick", image_path, "-crop", geometry, "+repage"]
-    if enhance:
-        dark = is_dark_region(image_path, crop)
-        cmd.extend(["-colorspace", "Gray"])
-        if dark:
-            cmd.append("-negate")
+    if upscale:
         max_side = max(w, h)
-        if upscale or max_side <= 1200:
-            cmd.extend(["-resize", "200%", "-gaussian-blur", "0x0.6"])
-        elif max_side <= 1800:
-            cmd.extend(["-resize", "150%", "-gaussian-blur", "0x0.5"])
-        cmd.extend(["-normalize", "-bordercolor", "white", "-border", "16"])
-    elif upscale:
-        cmd.extend(["-resize", "200%"])
+        if max_side <= 1200:
+            cmd.extend(["-resize", "150%"])
     cmd.append("png:-")
     proc = subprocess.run(cmd, capture_output=True, timeout=12)
     if proc.returncode != 0:
@@ -224,8 +198,6 @@ def run_tesseract_text(tess_input: str, input_bytes: bytes | None, langs: str, p
         langs,
         "--dpi",
         "300",
-        "-c",
-        "preserve_interword_spaces=1",
     ]
     proc = subprocess.run(cmd, input=input_bytes, capture_output=True, env=_tesseract_env(), timeout=20)
     if proc.returncode != 0:
@@ -240,17 +212,14 @@ def extract_text_with_fallbacks(
     langs: str,
 ) -> str:
     if crop_tuple is None:
-        dark = is_dark_region(image_path, None)
-        if dark:
-            cmd = ["magick", image_path, "-colorspace", "Gray", "-negate", "-normalize", "png:-"]
-            proc = subprocess.run(cmd, capture_output=True, timeout=12)
-            if proc.returncode == 0 and proc.stdout:
-                return run_tesseract_text("stdin", proc.stdout, langs, "3")
         return run_tesseract_text(image_path, None, langs, "3")
 
-    enhanced_bytes = cropped_png_bytes(image_path, crop_tuple, enhance=True)
-    for psm in ("6", "11"):
-        text = run_tesseract_text("stdin", enhanced_bytes, langs, psm)
+    # Keep the raw full-resolution color crop (gentle 150% upscale for compact crops)
+    # so Tesseract 5's built-in adaptive binarizer handles dark mode, inline code pills,
+    # and colored links cleanly without global negate/normalize contrast artifacts.
+    raw_bytes = cropped_png_bytes(image_path, crop_tuple, upscale=True)
+    for psm in ("3", "6", "11"):
+        text = run_tesseract_text("stdin", raw_bytes, langs, psm)
         if text:
             return text
     return ""
@@ -315,20 +284,16 @@ def main() -> int:
         scale_x = 1.0
         scale_y = 1.0
         if crop_tuple:
-            input_bytes = cropped_png_bytes(args.image, crop_tuple, enhance=False)
+            input_bytes = cropped_png_bytes(args.image, crop_tuple)
             tess_input = "stdin"
         else:
             orig_w, orig_h = _read_png_dimensions(args.image)
-            dark = is_dark_region(args.image, None)
-            needs_resize = orig_w > MAX_FULLSCREEN_OCR_DIM or orig_h > MAX_FULLSCREEN_OCR_DIM
-            if dark or needs_resize:
-                prep_cmd = ["magick", args.image]
-                if dark:
-                    prep_cmd.extend(["-colorspace", "Gray", "-negate"])
-                if needs_resize:
-                    prep_cmd.extend(["-resize", f"{MAX_FULLSCREEN_OCR_DIM}x{MAX_FULLSCREEN_OCR_DIM}>"])
-                prep_cmd.append("png:-")
-                res_proc = subprocess.run(prep_cmd, capture_output=True, timeout=12)
+            if orig_w > MAX_FULLSCREEN_OCR_DIM or orig_h > MAX_FULLSCREEN_OCR_DIM:
+                res_proc = subprocess.run(
+                    ["magick", args.image, "-resize", f"{MAX_FULLSCREEN_OCR_DIM}x{MAX_FULLSCREEN_OCR_DIM}>", "png:-"],
+                    capture_output=True,
+                    timeout=12,
+                )
                 if res_proc.returncode == 0 and res_proc.stdout:
                     scaled_w, scaled_h = _read_png_dimensions(res_proc.stdout)
                     if scaled_w > 0 and scaled_h > 0 and orig_w > 0 and orig_h > 0:

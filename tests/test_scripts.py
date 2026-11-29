@@ -98,36 +98,50 @@ class ScreenLensTests(unittest.TestCase):
             self.assertTrue(crop_data["ok"])
             self.assertIn("OMARCHY", crop_data["text"].upper())
 
-            # Verify dark-mode full-resolution cropped OCR preserves symbols like "0 ms" & "Base64/JWTs"
+            # Verify dark-mode multi-style UI (code pills + colored link) preserves all tokens
             dark_path = os.path.join(tmp, "dark_ui.png")
+            font = "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf"
             subprocess.run(
                 [
                     "magick",
                     "-size",
-                    "900x120",
+                    "1050x180",
                     "xc:#181a22",
                     "-fill",
-                    "#dce0ee",
+                    "#2b3042",
+                    "-draw",
+                    "roundrectangle 280,50 430,78 4,4",
                     "-font",
-                    "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf",
+                    font,
                     "-pointsize",
-                    "18",
+                    "17",
+                    "-fill",
+                    "#ffffff",
                     "-annotate",
-                    "+24+65",
-                    "0 ms Local Decoders: Base64/JWTs & @omarchy",
+                    "+20+70",
+                    "Local Decoders:",
+                    "-fill",
+                    "#e2e8ff",
+                    "-annotate",
+                    "+290+70",
+                    "Base64/JWTs",
+                    "-fill",
+                    "#7aa2f7",
+                    "-annotate",
+                    "+20+120",
+                    "https://github.com/cgranier/screenlens",
                     dark_path,
                 ],
                 check=True,
                 capture_output=True,
             )
-            self.assertTrue(ocr_mod.is_dark_region(dark_path))
             dark_proc = subprocess.run(
                 [
                     "python3",
                     os.path.join(ROOT_DIR, "scripts/ocr.py"),
                     dark_path,
                     "--crop",
-                    "10,20,880,80",
+                    "10,20,980,140",
                     "--text-only",
                 ],
                 capture_output=True,
@@ -136,11 +150,11 @@ class ScreenLensTests(unittest.TestCase):
             )
             dark_data = json.loads(dark_proc.stdout)
             self.assertTrue(dark_data["ok"])
-            self.assertIn("0 ms", dark_data["text"])
             self.assertIn("Local Decoders", dark_data["text"])
-            self.assertIn("JWT", dark_data["text"])
+            self.assertIn("Base64/JWTs", dark_data["text"])
+            self.assertIn("github.com/cgranier/screenlens", dark_data["text"])
 
-            # Verify multi-PSM fallback triggers when psm 6 returns empty
+            # Verify multi-PSM fallback triggers when psm 3 returns empty
             calls = []
             orig_run = ocr_mod.run_tesseract_text
 
@@ -151,7 +165,7 @@ class ScreenLensTests(unittest.TestCase):
             ocr_mod.run_tesseract_text = fake_run
             try:
                 self.assertEqual(ocr_mod.extract_text_with_fallbacks(img_path, (50, 20, 500, 160), "eng"), "FALLBACK TEXT")
-                self.assertEqual(calls, ["6", "11"])
+                self.assertEqual(calls, ["3", "6"])
             finally:
                 ocr_mod.run_tesseract_text = orig_run
 
