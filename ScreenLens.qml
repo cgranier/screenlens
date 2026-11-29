@@ -88,6 +88,15 @@ Item {
     return null
   }
   property string croppedUtilityText: ""
+  readonly property bool regionHasText: {
+    if (root.selectedText.trim().length > 0) return true
+    if (!root.selectionRect || root.ocrLoading || !Array.isArray(root.ocrWords) || root.ocrWords.length === 0) return false
+    for (var i = 0; i < root.selectionRects.length; i++) {
+      var extracted = Logic.extractWordsInRect(root.ocrWords, root.selectionRects[i])
+      if (extracted && extracted.text && extracted.text.trim().length > 0) return true
+    }
+    return false
+  }
   readonly property var localUtilityResult: {
     var candidate = String(root.selectedText || "").trim()
     if (!candidate && root.selectionRects.length === 1 && !root.ocrLoading && root.ocrWords.length > 0) {
@@ -1723,7 +1732,7 @@ Item {
 
         Ui.Button {
           foreground: root.fgColor
-          visible: root.selectedText.length > 0
+          visible: root.selectedText.length > 0 && !root.selectionRect
           text: strings.t("action.copyText")
           iconText: "󰆏"
           onClicked: root.copyText(root.selectedText)
@@ -1732,7 +1741,7 @@ Item {
         Ui.Button {
           foreground: root.fgColor
           visible: !!root.selectionRect
-          text: strings.t("chip.extractText")
+          text: strings.t("action.copyText")
           iconText: "󰗧"
           onClicked: root.extractAndCopyText(false)
         }
@@ -1740,7 +1749,7 @@ Item {
         Ui.Button {
           foreground: root.fgColor
           visible: !!root.selectionRect
-          text: strings.t("action.copy")
+          text: strings.t("action.copyImage")
           iconText: "󰋩"
           onClicked: root.copySelectedImage(false)
         }
@@ -1748,12 +1757,15 @@ Item {
         Ui.Button {
           foreground: root.fgColor
           visible: root.selectedText.length > 0 || !!root.selectionRect
-          text: strings.t("action.copyAndClose")
+          text: !root.selectionRect
+            ? strings.t("action.copyAndClose")
+            : (root.regionHasText ? strings.t("action.textAndClose") : strings.t("action.imageAndClose"))
           iconText: "󰅎"
           tooltipText: strings.t("action.copyAndCloseTooltip")
           onClicked: {
-            if (root.selectedText.length > 0) root.copyTextAndClose(root.selectedText)
-            else if (root.selectionRect) root.copySelectedImage(true)
+            if (!root.selectionRect) root.copyTextAndClose(root.selectedText)
+            else if (root.regionHasText) root.extractAndCopyText(true)
+            else root.copySelectedImage(true)
           }
         }
 

@@ -158,11 +158,6 @@ Ui.Panel {
     Util.execArgv(["omarchy-shell", "shell", "summon", root.moduleName, '{"voice":true}'])
   }
 
-  function launchTextGrab() {
-    root.close()
-    Util.execArgv(["omarchy-shell", "shell", "summon", root.moduleName, '{"mode":"text","autoCopy":true}'])
-  }
-
   function loadState() {
     loadConfigProc.running = false
     loadConfigProc.running = true
@@ -1023,9 +1018,6 @@ Ui.Panel {
         } else if (event.key === Qt.Key_V && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
           root.launchVoiceCapture()
           event.accepted = true
-        } else if (event.key === Qt.Key_T && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
-          root.launchTextGrab()
-          event.accepted = true
         } else if (event.key === Qt.Key_U && (event.modifiers & Qt.ShiftModifier) && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
           if (root.updateAvailable) root.applyUpdate()
           else root.checkForUpdates(true)
@@ -1071,52 +1063,6 @@ Ui.Panel {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             spacing: Style.space(6)
-
-            // Quick 1-gesture Instant Text Grabber button (shortcut: t)
-            Rectangle {
-              id: textGrabLaunchBtn
-              anchors.verticalCenter: parent.verticalCenter
-              radius: Math.min(4, root.cornerRadius)
-              color: textGrabHover.hovered ? root.hoverFill : root.restFill
-              border.width: 1
-              border.color: textGrabHover.hovered ? Util.alpha(root.accentColor, 0.55) : root.hairline
-              implicitWidth: textGrabRow.implicitWidth + Style.space(12)
-              implicitHeight: Style.space(28)
-
-              Row {
-                id: textGrabRow
-                anchors.centerIn: parent
-                spacing: Style.space(4)
-
-                PlainText {
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: "󰗧"
-                  color: textGrabHover.hovered ? root.accentColor : root.fgColor
-                  font.family: root.uiFont
-                  font.pixelSize: Style.font.body
-                }
-
-                SLUi.KeyCap {
-                  anchors.verticalCenter: parent.verticalCenter
-                  label: "t"
-                  fgColor: root.fgColor
-                  cornerRadius: root.cornerRadius
-                  uiFont: root.uiFont
-                }
-              }
-
-              HoverHandler { id: textGrabHover; cursorShape: Qt.PointingHandCursor }
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.launchTextGrab()
-              }
-
-              Ui.PanelToolTip {
-                visible: textGrabHover.hovered
-                text: strings.t("settings.textGrabTooltip")
-              }
-            }
 
             // Quick hands-free Voice-to-ScreenLens launch button (shortcut: v)
             Rectangle {
