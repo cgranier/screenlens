@@ -1625,8 +1625,12 @@ function evaluateLocalUtility(text, opts) {
   var jwtOrB64 = _evalJwtOrBase64Utility(rawStr)
   if (jwtOrB64) return jwtOrB64
 
-  // Standard 5-field Cron schedules (run before _cleanUtilityInput so leading/trailing '*' aren't stripped)
-  var cronRaw = rawStr.replace(/^["'`(\[]+|["'`)\],;]+$/g, "").trim()
+  // Standard 5-field Cron schedules (strip bullets/wrappers without stripping '*' wildcards)
+  var cronRaw = rawStr
+    .replace(/[∗✱﹡]/g, "*")
+    .replace(/[–—]/g, "-")
+    .replace(/^[\s•◦▪▸►›→\-+>·,:;'"`(\[]+|[\s•◦▪·.,;:'"`)\]]+$/g, "")
+    .trim()
   if (cronRaw.length >= 9 && cronRaw.length <= 64) {
     var cronRes = _evalCronUtility(cronRaw)
     if (cronRes) return cronRes
