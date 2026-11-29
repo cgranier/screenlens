@@ -31,6 +31,8 @@
   "chip.extractTable": "Extrair tabela",
   "chip.openQrUrl": "Abrir link QR",
   "chip.copyQr": "Copiar QR",
+  "chip.compareTwo": "Comparar #1 e #2",
+  "chip.compareMany": "Comparar %1 regiões",
   "prompt.placeholder": "Pergunte sobre o que está na sua tela...",
   "prompt.followUpPlaceholder": "Faça uma pergunta de continuação...",
   "prompt.send": "Perguntar",
