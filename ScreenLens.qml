@@ -799,45 +799,26 @@ Item {
 
   function extractAndCopyText(closeAfter) {
     var shouldClose = closeAfter === true
-    if (root.selectedText.trim().length > 0) {
+    // Explicit Text-mode highlight already has the selected string ready.
+    if (root.selectedText.trim().length > 0 && !root.selectionRect) {
       if (shouldClose) root.copyTextAndClose(root.selectedText)
       else root.copyText(root.selectedText)
       return
     }
-    // Instant 0 ms path: reuse words already scanned by background OCR.
-    if (!root.ocrLoading && root.ocrWords.length > 0) {
-      var cleanInstant = ""
-      if (root.selectionRects.length > 1) {
-        var chunks = []
-        for (var r = 0; r < root.selectionRects.length; r++) {
-          var part = Logic.extractWordsInRect(root.ocrWords, root.selectionRects[r])
-          if (part && part.text && part.text.trim().length > 0) {
-            chunks.push("#" + (r + 1) + "\n" + part.text.trim())
-          }
-        }
-        cleanInstant = chunks.join("\n\n")
-      } else {
-        var instant = root.selectionRect
-          ? Logic.extractWordsInRect(root.ocrWords, root.selectionRect)
-          : Logic.selectWordsBetween(root.ocrWords, 0, root.ocrWords.length - 1, null)
-        if (instant && instant.text) cleanInstant = instant.text.trim()
-      }
-      if (cleanInstant.length > 0) {
-        root.selectedText = cleanInstant
-        if (shouldClose) root.copyTextAndClose(cleanInstant)
-        else root.copyText(cleanInstant)
-        return
-      }
-    }
+    // Always run full-resolution enhanced cropped OCR (dark-mode auto-negate + 2x upscale)
+    // for region/full-screen text extraction instead of reusing downscaled background TSV words.
     if (!root.screenshotPath) return
     root.extractCloseAfter = shouldClose
     root.toastMessage = strings.t("status.extractingText")
     toastTimer.stop()
     var args = ["/usr/bin/python3", root.pluginDir + "/scripts/ocr.py", root.screenshotPath, "--text-only"]
-    var crop = root.currentImageCrop()
-    if (crop) {
-      args.push("--crop")
-      args.push(crop.x + "," + crop.y + "," + crop.w + "," + crop.h)
+    var crops = root.currentImageCrops()
+    for (var i = 0; i < crops.length; i++) {
+      var c = crops[i]
+      if (c && c.w > 0 && c.h > 0) {
+        args.push("--crop")
+        args.push(c.x + "," + c.y + "," + c.w + "," + c.h)
+      }
     }
     if (extractProc.running) {
       root.extractCancelled = true

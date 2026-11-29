@@ -98,7 +98,63 @@ class ScreenLensTests(unittest.TestCase):
             self.assertTrue(crop_data["ok"])
             self.assertIn("OMARCHY", crop_data["text"].upper())
 
-            # Verify multi-PSM fallback triggers when psm 6 returns empty
+            # Verify dark-mode multi-style UI (code pills + colored link) preserves all tokens
+            dark_path = os.path.join(tmp, "dark_ui.png")
+            font = "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf"
+            subprocess.run(
+                [
+                    "magick",
+                    "-size",
+                    "1050x180",
+                    "xc:#181a22",
+                    "-fill",
+                    "#2b3042",
+                    "-draw",
+                    "roundrectangle 280,50 430,78 4,4",
+                    "-font",
+                    font,
+                    "-pointsize",
+                    "17",
+                    "-fill",
+                    "#ffffff",
+                    "-annotate",
+                    "+20+70",
+                    "Local Decoders:",
+                    "-fill",
+                    "#e2e8ff",
+                    "-annotate",
+                    "+290+70",
+                    "Base64/JWTs",
+                    "-fill",
+                    "#7aa2f7",
+                    "-annotate",
+                    "+20+120",
+                    "https://github.com/cgranier/screenlens",
+                    dark_path,
+                ],
+                check=True,
+                capture_output=True,
+            )
+            dark_proc = subprocess.run(
+                [
+                    "python3",
+                    os.path.join(ROOT_DIR, "scripts/ocr.py"),
+                    dark_path,
+                    "--crop",
+                    "10,20,980,140",
+                    "--text-only",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            dark_data = json.loads(dark_proc.stdout)
+            self.assertTrue(dark_data["ok"])
+            self.assertIn("Local Decoders", dark_data["text"])
+            self.assertIn("Base64/JWTs", dark_data["text"])
+            self.assertIn("github.com/cgranier/screenlens", dark_data["text"])
+
+            # Verify multi-PSM fallback triggers when psm 3 returns empty
             calls = []
             orig_run = ocr_mod.run_tesseract_text
 
@@ -109,7 +165,7 @@ class ScreenLensTests(unittest.TestCase):
             ocr_mod.run_tesseract_text = fake_run
             try:
                 self.assertEqual(ocr_mod.extract_text_with_fallbacks(img_path, (50, 20, 500, 160), "eng"), "FALLBACK TEXT")
-                self.assertEqual(calls, ["6", "11"])
+                self.assertEqual(calls, ["3", "6"])
             finally:
                 ocr_mod.run_tesseract_text = orig_run
 

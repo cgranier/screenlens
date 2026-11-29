@@ -14,7 +14,7 @@ MAX_WORDS = 3000
 MAX_TEXT_CHARS = 32000
 MAX_CODES = 12
 MIN_CONF = 20.0
-MAX_FULLSCREEN_OCR_DIM = 1280
+MAX_FULLSCREEN_OCR_DIM = 1440
 _ZBAR_POINT_RE = re.compile(r"([+-]?\d+),([+-]?\d+)")
 
 
@@ -166,14 +166,20 @@ def parse_tsv(tsv_text: str) -> list[dict]:
     return words
 
 
-def cropped_png_bytes(image_path: str, crop: tuple[int, int, int, int], upscale: bool = False) -> bytes:
+def cropped_png_bytes(
+    image_path: str,
+    crop: tuple[int, int, int, int],
+    upscale: bool = False,
+) -> bytes:
     x, y, w, h = crop
     geometry = f"{w}x{h}+{x}+{y}"
     cmd = ["magick", image_path, "-crop", geometry, "+repage"]
     if upscale:
-        cmd.extend(["-resize", "200%"])
+        max_side = max(w, h)
+        if max_side <= 1200:
+            cmd.extend(["-resize", "150%"])
     cmd.append("png:-")
-    proc = subprocess.run(cmd, capture_output=True, timeout=10)
+    proc = subprocess.run(cmd, capture_output=True, timeout=12)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip() or "magick crop failed")
     return proc.stdout
@@ -192,8 +198,6 @@ def run_tesseract_text(tess_input: str, input_bytes: bytes | None, langs: str, p
         langs,
         "--dpi",
         "300",
-        "-c",
-        "preserve_interword_spaces=1",
     ]
     proc = subprocess.run(cmd, input=input_bytes, capture_output=True, env=_tesseract_env(), timeout=20)
     if proc.returncode != 0:
@@ -210,8 +214,11 @@ def extract_text_with_fallbacks(
     if crop_tuple is None:
         return run_tesseract_text(image_path, None, langs, "3")
 
-    raw_bytes = cropped_png_bytes(image_path, crop_tuple, upscale=False)
-    for psm in ("6", "11"):
+    # Keep the raw full-resolution color crop (gentle 150% upscale for compact crops)
+    # so Tesseract 5's built-in adaptive binarizer handles dark mode, inline code pills,
+    # and colored links cleanly without global negate/normalize contrast artifacts.
+    raw_bytes = cropped_png_bytes(image_path, crop_tuple, upscale=True)
+    for psm in ("3", "6", "11"):
         text = run_tesseract_text("stdin", raw_bytes, langs, psm)
         if text:
             return text
@@ -221,7 +228,7 @@ def extract_text_with_fallbacks(
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("image")
-    parser.add_argument("--crop", default="", help="x,y,w,h in image pixels")
+    parser.add_argument("--crop", action="append", default=[], help="x,y,w,h in image pixels (repeatable)")
     parser.add_argument("--text-only", action="store_true")
     parser.add_argument("--copy", action="store_true")
     args = parser.parse_args()
@@ -243,10 +250,20 @@ def main() -> int:
     langs = langs or "eng"
 
     try:
-        crop_tuple = parse_crop(args.crop) if args.crop else None
+        crop_specs = [c for c in (args.crop or []) if str(c or "").strip()]
+        crop_tuples = [parse_crop(c) for c in crop_specs]
+        crop_tuple = crop_tuples[0] if crop_tuples else None
 
         if args.text_only:
-            text = extract_text_with_fallbacks(args.image, crop_tuple, langs)
+            if len(crop_tuples) > 1:
+                parts: list[str] = []
+                for idx, ct in enumerate(crop_tuples[:6]):
+                    chunk = extract_text_with_fallbacks(args.image, ct, langs)
+                    if chunk:
+                        parts.append(f"#{idx + 1}\n{chunk}")
+                text = "\n\n".join(parts)[:MAX_TEXT_CHARS]
+            else:
+                text = extract_text_with_fallbacks(args.image, crop_tuple, langs)
             if args.copy and text:
                 try:
                     # Detach stdio so wl-copy's forked Wayland clipboard daemon
@@ -275,7 +292,7 @@ def main() -> int:
                 res_proc = subprocess.run(
                     ["magick", args.image, "-resize", f"{MAX_FULLSCREEN_OCR_DIM}x{MAX_FULLSCREEN_OCR_DIM}>", "png:-"],
                     capture_output=True,
-                    timeout=10,
+                    timeout=12,
                 )
                 if res_proc.returncode == 0 and res_proc.stdout:
                     scaled_w, scaled_h = _read_png_dimensions(res_proc.stdout)
@@ -304,6 +321,8 @@ def main() -> int:
             "3",
             "-l",
             langs,
+            "--dpi",
+            "300",
             "tsv",
         ]
         proc = subprocess.run(cmd, input=input_bytes, capture_output=True, env=_tesseract_env(), timeout=30)
