@@ -37,6 +37,16 @@
   "prompt.stop": "Arrêter",
   "prompt.webSearch": "Web",
   "prompt.webSearchTooltip": "Activer la recherche web en direct (Ctrl+G)",
+  "secret.warning": {
+    "one": "%1 secret · Masquer",
+    "other": "%1 secrets · Masquer"
+  },
+  "secret.redacted": {
+    "one": "%1 masqué",
+    "other": "%1 masqués"
+  },
+  "secret.tooltipUnredacted": "%1 détecté à l'écran · Cliquer pour masquer dans l'image et le texte envoyés",
+  "secret.tooltipRedacted": "Masquage de %1 dans la capture et le texte envoyés · Cliquer pour annuler",
   "voice.start": "Saisie vocale (Superwhisper)",
   "voice.listening": "Écoute... appuyez sur Ctrl+M ou cliquez pour arrêter",
   "voice.listeningAutoAsk": "Écoute... appuyez sur le raccourci vocal, Entrée ou Ctrl+M pour demander",

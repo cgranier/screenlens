@@ -112,6 +112,12 @@ Item {
     if (!candidate) return null
     return Logic.evaluateLocalUtility(candidate)
   }
+  readonly property var detectedSecrets: Logic.detectSecrets(
+    root.ocrWords,
+    root.selectionRects,
+    root.selectedText
+  )
+  property bool redactSecrets: false
   property int textDragStartIdx: -1
   property var textDragStartPoint: null
   property var selectedWordIndices: []
@@ -324,6 +330,7 @@ Item {
     root.selectedText = ""
     root.selectedTextBounds = null
     root.croppedUtilityText = ""
+    root.redactSecrets = false
     root.messages = []
     root.streaming = false
     root.streamingText = ""
@@ -544,13 +551,30 @@ Item {
     root.streaming = true
 
     var crops = root.currentImageCrops()
+    var redactRects = []
+    if (root.redactSecrets && root.detectedSecrets && Array.isArray(root.detectedSecrets.logicalRects)) {
+      for (var ri = 0; ri < root.detectedSecrets.logicalRects.length; ri++) {
+        var imgR = Logic.logicalToImageRect(
+          root.detectedSecrets.logicalRects[ri],
+          panel.width,
+          panel.height,
+          root.imageWidth,
+          root.imageHeight
+        )
+        if (imgR) redactRects.push(imgR)
+      }
+    }
+    var outboundSelectedText = root.redactSecrets
+      ? Logic.redactText(root.selectedText, root.detectedSecrets)
+      : root.selectedText
     var payload = {
       prompt: text,
       task: root.inferTask(explicitTask),
       imagePath: root.screenshotPath,
       crop: crops.length === 1 ? crops[0] : (crops.length > 1 ? crops[0] : null),
       crops: crops,
-      selectedText: root.selectedText,
+      redactRects: redactRects,
+      selectedText: outboundSelectedText,
       windowInfo: { class: root.windowClass, title: root.windowTitle },
       history: history,
       webSearch: root.webSearchEnabled
@@ -885,6 +909,9 @@ Item {
     var cropSpec = crop ? (crop.x + "," + crop.y + "," + crop.w + "," + crop.h) : ""
     // Detach directly via Omarchy's login-shell Util.execArgv so tearing down
     // the on-demand overlay can never interrupt the handoff or its terminal.
+    var handoffSelected = root.redactSecrets
+      ? Logic.redactText(root.selectedText, root.detectedSecrets)
+      : root.selectedText
     Util.execArgv([
       "/usr/bin/python3",
       root.pluginDir + "/scripts/actions.py",
@@ -893,7 +920,7 @@ Item {
       "--crop", cropSpec,
       "--window-class", root.windowClass,
       "--window-title", root.windowTitle,
-      "--selected-text", root.selectedText,
+      "--selected-text", handoffSelected,
       "--draft", promptField.text,
       "--messages-json", JSON.stringify(allMsgs)
     ])
@@ -1559,6 +1586,33 @@ Item {
       cornerRadius: root.cornerRadius
       uiFont: root.uiFont
       onRemoveRequested: function(idx) { root.removeRegion(idx) }
+    }
+
+    // Visual secret highlights & live blackout redaction bars on detected credentials.
+    Repeater {
+      model: (root.detectedSecrets && Array.isArray(root.detectedSecrets.logicalRects))
+        ? root.detectedSecrets.logicalRects
+        : []
+      delegate: Rectangle {
+        required property var modelData
+        x: modelData.x
+        y: modelData.y
+        width: modelData.w
+        height: modelData.h
+        radius: Math.min(3, root.cornerRadius)
+        color: root.redactSecrets ? "#f5080a0e" : Util.alpha(root.urgentColor, 0.14)
+        border.width: 1
+        border.color: root.redactSecrets ? Util.alpha(root.accentColor, 0.85) : Util.alpha(root.urgentColor, 0.72)
+
+        PlainText {
+          visible: root.redactSecrets && parent.width >= Style.space(22) && parent.height >= Style.space(14)
+          anchors.centerIn: parent
+          text: "󰈉"
+          color: Util.alpha(root.accentColor, 0.90)
+          font.family: root.uiFont
+          font.pixelSize: Math.min(Style.font.caption, Math.max(9, parent.height - 4))
+        }
+      }
     }
 
     SLUi.EdgeGlow {
@@ -2679,6 +2733,74 @@ Item {
               Ui.PanelToolTip {
                 visible: webToggleHover.hovered
                 text: strings.t("prompt.webSearchTooltip")
+              }
+            }
+
+            // Quiet pre-send secret guardrail & 1-click Auto-Redact toggle (invisible when clean)
+            Rectangle {
+              id: secretGuardPill
+              visible: root.voiceState === "idle" && root.detectedSecrets && root.detectedSecrets.count > 0
+              anchors.left: webSearchToggle.right
+              anchors.leftMargin: Style.spacing.xs
+              anchors.verticalCenter: parent.verticalCenter
+              radius: Math.min(4, root.cornerRadius)
+              color: root.redactSecrets
+                ? (secretHover.hovered ? Util.alpha(root.accentColor, 0.28) : Util.alpha(root.accentColor, 0.18))
+                : (secretHover.hovered ? Util.alpha(root.urgentColor, 0.26) : Util.alpha(root.urgentColor, 0.16))
+              border.width: 1
+              border.color: root.redactSecrets
+                ? Util.alpha(root.accentColor, 0.65)
+                : Util.alpha(root.urgentColor, 0.68)
+              implicitHeight: ctxBadge.implicitHeight
+              implicitWidth: secretGuardRow.implicitWidth + Style.space(14)
+
+              Row {
+                id: secretGuardRow
+                anchors.centerIn: parent
+                spacing: Style.space(5)
+
+                PlainText {
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: root.redactSecrets ? "󰕥" : "󰻣"
+                  color: root.redactSecrets ? root.accentColor : root.urgentColor
+                  font.family: root.uiFont
+                  font.pixelSize: Style.font.caption
+                }
+
+                PlainText {
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: root.detectedSecrets
+                    ? (root.redactSecrets
+                        ? strings.tn("secret.redacted", root.detectedSecrets.count).arg(Commons.I18n.formatNumber(root.detectedSecrets.count))
+                        : strings.tn("secret.warning", root.detectedSecrets.count).arg(Commons.I18n.formatNumber(root.detectedSecrets.count)))
+                    : ""
+                  color: root.redactSecrets ? root.fgColor : root.urgentColor
+                  font.family: root.uiFont
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                }
+              }
+
+              HoverHandler { id: secretHover; cursorShape: Qt.PointingHandCursor }
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                  root.redactSecrets = !root.redactSecrets
+                  promptField.forceActiveFocus()
+                }
+              }
+
+              Ui.PanelToolTip {
+                visible: secretHover.hovered && root.detectedSecrets && root.detectedSecrets.count > 0
+                text: {
+                  var cats = (root.detectedSecrets && Array.isArray(root.detectedSecrets.types))
+                    ? root.detectedSecrets.types.join(", ")
+                    : ""
+                  return root.redactSecrets
+                    ? strings.t("secret.tooltipRedacted").arg(cats)
+                    : strings.t("secret.tooltipUnredacted").arg(cats)
+                }
               }
             }
 

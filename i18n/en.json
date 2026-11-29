@@ -37,6 +37,16 @@
   "prompt.stop": "Stop",
   "prompt.webSearch": "Web",
   "prompt.webSearchTooltip": "Toggle live web search grounding (Ctrl+G)",
+  "secret.warning": {
+    "one": "%1 secret · Redact",
+    "other": "%1 secrets · Redact"
+  },
+  "secret.redacted": {
+    "one": "%1 redacted",
+    "other": "%1 redacted"
+  },
+  "secret.tooltipUnredacted": "Detected %1 on screen · Click to blackout in outbound image & text",
+  "secret.tooltipRedacted": "Masking %1 in outbound screenshot & text · Click to undo",
   "voice.start": "Voice input (Superwhisper)",
   "voice.listening": "Listening... press Ctrl+M or click to stop",
   "voice.listeningAutoAsk": "Listening... press voice hotkey, Enter, or Ctrl+M to ask",

@@ -114,6 +114,47 @@ def resolve_provider(config: dict, env: dict | None = None, task: str = "") -> d
     return {"provider": "agent", "model": explicit_model or str(agent_cfg.get("model") or ""), "cli": str(agent_cfg.get("cli") or "default")}
 
 
+def apply_redactions(image_path: str, redact_rects: list[dict] | None) -> tuple[str, bool]:
+    """Paint solid black boxes over image-pixel redact_rects into a 0600 temp PNG."""
+    if not image_path or not os.path.isfile(image_path) or not isinstance(redact_rects, list) or not redact_rects:
+        return image_path, False
+
+    draw_ops: list[str] = []
+    for r in redact_rects[:64]:
+        if not isinstance(r, dict):
+            continue
+        try:
+            x = max(0, int(r.get("x", 0)))
+            y = max(0, int(r.get("y", 0)))
+            w = int(r.get("w", 0))
+            h = int(r.get("h", 0))
+        except (TypeError, ValueError):
+            continue
+        if w <= 0 or h <= 0:
+            continue
+        draw_ops.append(f"rectangle {x},{y} {x + w},{y + h}")
+
+    if not draw_ops:
+        return image_path, False
+
+    out_path = f"/tmp/omarchy-screenlens-redact-{os.getuid()}-{int(time.time() * 1000)}-{os.getpid()}.png"
+    fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.close(fd)
+    try:
+        cmd = ["magick", image_path, "-fill", "black", "-draw", " ".join(draw_ops), out_path]
+        proc = subprocess.run(cmd, capture_output=True, timeout=15)
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip() or "failed to redact image")
+        os.chmod(out_path, 0o600)
+        return out_path, True
+    except Exception:
+        try:
+            os.unlink(out_path)
+        except OSError:
+            pass
+        raise
+
+
 def prepare_image(image_path: str, crop: dict | None, max_dim: int = 1920, tag: str = "") -> tuple[bytes, str, str]:
     """Return (image_bytes, mime_type, saved_path_for_agent)."""
     if not image_path or not os.path.isfile(image_path):
@@ -905,6 +946,7 @@ def main() -> int:
     crop = req_data.get("crop")
     raw_crops = req_data.get("crops")
     crops_list = [c for c in raw_crops if isinstance(c, dict)] if isinstance(raw_crops, list) and raw_crops else ([crop] if isinstance(crop, dict) else [])
+    redact_rects = req_data.get("redactRects") if isinstance(req_data.get("redactRects"), list) else []
     selected_text = str(req_data.get("selectedText") or "")
     window_info = req_data.get("windowInfo")
     history = req_data.get("history") or []
@@ -915,9 +957,13 @@ def main() -> int:
     max_dim = int(config.get("maxImageDim") or 1920)
     max_dim = max(512, min(3840, max_dim))
 
+    redacted_temp = ""
     try:
         resolved = resolve_provider(config, task=task)
-        prepared = prepare_images(image_path, crops_list, max_dim=max_dim)
+        effective_image_path, created_redacted = apply_redactions(image_path, redact_rects)
+        if created_redacted:
+            redacted_temp = effective_image_path
+        prepared = prepare_images(effective_image_path, crops_list, max_dim=max_dim)
         if prepared:
             img_bytes, mime, saved_path = prepared[0]
             image_b64 = base64.b64encode(img_bytes).decode("ascii") if img_bytes else ""
@@ -1059,6 +1105,12 @@ def main() -> int:
     except Exception as exc:
         emit({"type": "error", "message": str(exc)})
         return 1
+    finally:
+        if redacted_temp and os.path.exists(redacted_temp):
+            try:
+                os.unlink(redacted_temp)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

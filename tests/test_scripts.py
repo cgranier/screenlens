@@ -125,6 +125,26 @@ class ScreenLensTests(unittest.TestCase):
                 if saved and saved != img_path and os.path.exists(saved):
                     os.unlink(saved)
 
+            # Verify ask.py image redaction blacks out target box with 0600 permissions
+            import stat
+            red_path, created = ask_mod.apply_redactions(img_path, [{"x": 10, "y": 10, "w": 80, "h": 40}])
+            try:
+                self.assertTrue(created)
+                self.assertEqual(stat.S_IMODE(os.stat(red_path).st_mode), 0o600)
+                px_redacted = subprocess.check_output(
+                    ["magick", red_path, "-format", "%[hex:u.p{30,25}]", "info:"],
+                    text=True,
+                ).strip()
+                px_clean = subprocess.check_output(
+                    ["magick", red_path, "-format", "%[hex:u.p{580,180}]", "info:"],
+                    text=True,
+                ).strip()
+                self.assertTrue(px_redacted.startswith("000000"), f"Expected black redacted pixel, got {px_redacted}")
+                self.assertTrue(px_clean.startswith("FFFFFF"), f"Expected untouched white pixel, got {px_clean}")
+            finally:
+                if created and os.path.exists(red_path):
+                    os.unlink(red_path)
+
     def test_provider_resolution_and_security_guards(self):
         self.assertEqual(ask_mod.resolve_provider({}, env={})["provider"], "agent")
         self.assertEqual(

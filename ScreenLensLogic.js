@@ -1581,3 +1581,276 @@ function parseAnswerBlocks(rawText) {
 
   return blocks
 }
+
+// ============================================================ PRE-SEND SECRET DETECTION & REDACTION
+
+function _luhnValid(digits) {
+  if (!/^[0-9]{15,16}$/.test(digits)) return false
+  // Require major payment network prefixes (Visa 4, MC 51-55 / 2221-2720, Amex 34/37, Discover 6011)
+  if (!/^(?:4[0-9]{15}|5[1-5][0-9]{14}|2(?:22[1-9]|2[3-9][0-9]|[3-6][0-9]{2}|7[01][0-9]|720)[0-9]{12}|3[47][0-9]{13}|6011[0-9]{12})$/.test(digits)) {
+    return false
+  }
+  var sum = 0
+  var alt = false
+  for (var i = digits.length - 1; i >= 0; i--) {
+    var d = digits.charCodeAt(i) - 48
+    if (alt) {
+      d *= 2
+      if (d > 9) d -= 9
+    }
+    sum += d
+    alt = !alt
+  }
+  return (sum % 10) === 0
+}
+
+function _isSecretPlaceholder(val) {
+  var s = String(val || "").trim().replace(/^["'`(<[]+|["'`)>\],;]+$/g, "")
+  if (s.length < 6) return true
+  var low = s.toLowerCase()
+  if (/^(?:true|false|null|none|undefined|empty|changeme|example|placeholder|redacted|secret|password|token|apikey|api_key|dummy|sample|test|localhost)$/.test(low)) {
+    return true
+  }
+  if (/^(?:your[_-]|my[_-]|insert[_-]|paste[_-]|replace[_-]|<|\[|\$\{|\{\{)/.test(low)) return true
+  if (/^[xX*•\.#_-]+$/.test(s)) return true
+  return false
+}
+
+function _matchSecretToken(rawToken) {
+  var tok = String(rawToken || "").trim().replace(/^["'`(\[<,;]+|["'`)\]>.,;:]+$/g, "")
+  if (tok.length < 12) return null
+  if (/^sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{18,}$/.test(tok)) return { category: "API Key", value: tok }
+  if (/^rk_(?:live|test)_[A-Za-z0-9]{16,}$/.test(tok)) return { category: "API Key", value: tok }
+  if (/^sk_(?:live|test)_[A-Za-z0-9]{16,}$/.test(tok)) return { category: "API Key", value: tok }
+  if (/^AIza[0-9A-Za-z_-]{30,}$/.test(tok)) return { category: "API Key", value: tok }
+  if (/^(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}$/.test(tok)) return { category: "GitHub Token", value: tok }
+  if (/^github_pat_[A-Za-z0-9_]{20,}$/.test(tok)) return { category: "GitHub Token", value: tok }
+  if (/^AKIA[0-9A-Z]{16}$/.test(tok)) return { category: "AWS Key", value: tok }
+  if (/^xox[baprs]-[0-9A-Za-z-]{10,}$/.test(tok)) return { category: "Slack Token", value: tok }
+  if (/^(?:hf|npm)_[A-Za-z0-9]{20,}$/.test(tok)) return { category: "Access Token", value: tok }
+  if (/^pypi-[A-Za-z0-9_-]{20,}$/.test(tok)) return { category: "Access Token", value: tok }
+  if (/^eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/.test(tok)) return { category: "JWT Token", value: tok }
+  return null
+}
+
+var _ENV_SECRET_KEY_RE = /^(?:[A-Z0-9_]*_)?(?:API_?KEY|SECRET(?:_?KEY)?|ACCESS_?TOKEN|AUTH_?TOKEN|PRIVATE_?KEY|PASSWORD|PASSWD|CLIENT_?SECRET|DB_?PASS(?:WORD)?|SIGNING_?SECRET|BEARER_?TOKEN)$/i
+
+function _matchEnvAssignment(wordText) {
+  var m = String(wordText || "").match(/^([A-Za-z_][A-Za-z0-9_]{2,48})\s*[:=]\s*["']?([^\s"']{6,})["']?$/)
+  if (!m) return null
+  if (!_ENV_SECRET_KEY_RE.test(m[1])) return null
+  if (_isSecretPlaceholder(m[2])) return null
+  return { category: ".env Secret", value: m[2] }
+}
+
+function _unionWordRect(wordList, pad) {
+  var p = typeof pad === "number" ? pad : 4
+  var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (var i = 0; i < wordList.length; i++) {
+    var w = wordList[i]
+    if (!w || !(w.w > 0) || !(w.h > 0)) continue
+    if (w.x < minX) minX = w.x
+    if (w.y < minY) minY = w.y
+    if (w.x + w.w > maxX) maxX = w.x + w.w
+    if (w.y + w.h > maxY) maxY = w.y + w.h
+  }
+  if (!isFinite(minX)) return null
+  return {
+    x: Math.max(0, Math.round(minX - p)),
+    y: Math.max(0, Math.round(minY - p)),
+    w: Math.round((maxX - minX) + p * 2),
+    h: Math.round((maxY - minY) + p * 2)
+  }
+}
+
+function _wordIntersectsAnyRect(w, rects) {
+  if (!Array.isArray(rects) || rects.length === 0) return true
+  var cx = w.x + w.w / 2
+  var cy = w.y + w.h / 2
+  for (var i = 0; i < rects.length; i++) {
+    var r = rects[i]
+    if (!r) continue
+    if (cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) return true
+  }
+  return false
+}
+
+// Scans active OCR words (scoped to selectionRects when present) and selectedText
+// for high-confidence credentials/secrets. Returns logical overlay bounding boxes
+// and raw matched tokens for outbound image blackout & text scrubbing.
+function detectSecrets(words, selectionRects, selectedText) {
+  var empty = { count: 0, types: [], logicalRects: [], matches: [] }
+  var rects = []
+  var matches = []
+  var typeSet = {}
+  var matchSet = {}
+
+  function record(category, value, box) {
+    if (category) typeSet[category] = true
+    var cleanVal = String(value || "").trim()
+    if (cleanVal && !matchSet[cleanVal]) {
+      matchSet[cleanVal] = true
+      matches.push(cleanVal)
+    }
+    if (box && box.w > 0 && box.h > 0) {
+      // Avoid duplicate boxes covering the exact same area
+      for (var i = 0; i < rects.length; i++) {
+        var r = rects[i]
+        var ox = Math.max(0, Math.min(r.x + r.w, box.x + box.w) - Math.max(r.x, box.x))
+        var oy = Math.max(0, Math.min(r.y + r.h, box.y + box.h) - Math.max(r.y, box.y))
+        if (ox * oy > 0.6 * Math.min(r.w * r.h, box.w * box.h)) {
+          return
+        }
+      }
+      rects.push({ x: box.x, y: box.y, w: box.w, h: box.h, category: category })
+    }
+  }
+
+  // 1. Scan scoped OCR words grouped by visual line
+  if (Array.isArray(words) && words.length > 0) {
+    var scoped = []
+    for (var i = 0; i < words.length; i++) {
+      var w = words[i]
+      if (!w || !w.text) continue
+      if (_wordIntersectsAnyRect(w, selectionRects)) scoped.push(w)
+    }
+
+    // Group into lines by (block, par, line) when present, else by Y proximity
+    var lines = []
+    var lineMap = {}
+    for (var j = 0; j < scoped.length; j++) {
+      var wd = scoped[j]
+      var key = (wd.block !== undefined && wd.line !== undefined)
+        ? (wd.block + ":" + wd.par + ":" + wd.line)
+        : ("y" + Math.round((wd.y + wd.h / 2) / Math.max(8, wd.h || 12)))
+      if (!lineMap[key]) {
+        lineMap[key] = []
+        lines.push(lineMap[key])
+      }
+      lineMap[key].push(wd)
+    }
+
+    for (var li = 0; li < lines.length; li++) {
+      var line = lines[li]
+      line.sort(function(a, b) { return a.x - b.x })
+      var lineTexts = []
+      for (var wi = 0; wi < line.length; wi++) {
+        var cur = line[wi]
+        var t = String(cur.text || "").trim()
+        lineTexts.push(t)
+
+        // Direct token match
+        var tokHit = _matchSecretToken(t)
+        if (tokHit) {
+          record(tokHit.category, tokHit.value, _unionWordRect([cur], 4))
+          continue
+        }
+
+        // Single-word KEY=value assignment
+        var envHit = _matchEnvAssignment(t)
+        if (envHit) {
+          record(envHit.category, envHit.value, _unionWordRect([cur], 4))
+          continue
+        }
+
+        // Split KEY= <value> or KEY : <value> or Bearer <token>
+        if (wi + 1 < line.length) {
+          var nextW = line[wi + 1]
+          var nextT = String(nextW.text || "").trim().replace(/^["']|["']$/g, "")
+          var keyOnly = t.replace(/[:=]+$/, "")
+          if (/^bearer$/i.test(keyOnly) && nextT.length >= 16 && /^[A-Za-z0-9._~+/-]+=*$/.test(nextT) && !_isSecretPlaceholder(nextT)) {
+            record("Bearer Token", nextT, _unionWordRect([nextW], 4))
+            continue
+          }
+          if (_ENV_SECRET_KEY_RE.test(keyOnly)) {
+            var valWord = null
+            if (/[=:]$/.test(t)) {
+              valWord = nextW
+            } else if ((nextT === "=" || nextT === ":") && wi + 2 < line.length) {
+              valWord = line[wi + 2]
+            }
+            if (valWord) {
+              var cleanV = String(valWord.text || "").trim().replace(/^["']|["']$/g, "")
+              if (!_isSecretPlaceholder(cleanV)) {
+                record(".env Secret", cleanV, _unionWordRect([valWord], 4))
+              }
+            }
+          }
+        }
+      }
+
+      // Line-level Private Key block header check
+      var joinedLine = lineTexts.join(" ")
+      if (/BEGIN\s+(?:RSA|OPENSSH|EC|DSA|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY/i.test(joinedLine)) {
+        record("Private Key", joinedLine, _unionWordRect(line, 4))
+      }
+
+      // Line-level grouped credit card check (e.g. "4532 1488 0343 6467" or "4532-1488-0343-6467")
+      for (var ci = 0; ci < line.length; ci++) {
+        var digitsAcc = ""
+        var cardWords = []
+        for (var cj = ci; cj < Math.min(line.length, ci + 4); cj++) {
+          var part = String(line[cj].text || "").trim()
+          if (!/^[0-9-]+$/.test(part)) break
+          digitsAcc += part.replace(/-/g, "")
+          cardWords.push(line[cj])
+          if (digitsAcc.length >= 15 && digitsAcc.length <= 16) {
+            if (_luhnValid(digitsAcc)) {
+              var rawCard = cardWords.map(function(x) { return x.text }).join(" ")
+              record("Payment Card", rawCard, _unionWordRect(cardWords, 4))
+              ci = cj
+            }
+            break
+          }
+          if (digitsAcc.length > 16) break
+        }
+      }
+    }
+  }
+
+  // 2. Also scan explicit selectedText so text-only selections are caught too
+  var sel = String(selectedText || "").trim()
+  if (sel) {
+    var selTokens = sel.split(/\s+/)
+    for (var si = 0; si < selTokens.length; si++) {
+      var st = selTokens[si]
+      var sh = _matchSecretToken(st) || _matchEnvAssignment(st)
+      if (sh) record(sh.category, sh.value, null)
+    }
+    if (/BEGIN\s+(?:RSA|OPENSSH|EC|DSA|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY/i.test(sel)) {
+      var pkM = sel.match(/[-]*BEGIN\s+(?:RSA|OPENSSH|EC|DSA|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY[-]*/i)
+      if (pkM) record("Private Key", pkM[0], null)
+    }
+    var cardRe = /\b(?:[0-9]{4}[\s-]?){3}[0-9]{3,4}\b/g
+    var cm
+    while ((cm = cardRe.exec(sel)) !== null) {
+      var d = cm[0].replace(/[\s-]/g, "")
+      if (_luhnValid(d)) record("Payment Card", cm[0], null)
+    }
+  }
+
+  var types = Object.keys(typeSet)
+  var count = Math.max(rects.length, matches.length)
+  if (count === 0) return empty
+  return {
+    count: count,
+    types: types,
+    logicalRects: rects,
+    matches: matches
+  }
+}
+
+// Replaces any matched secret tokens inside outbound text with [REDACTED].
+function redactText(text, findings) {
+  var out = String(text || "")
+  if (!out || !findings || !Array.isArray(findings.matches) || findings.matches.length === 0) {
+    return out
+  }
+  var sorted = findings.matches.slice().sort(function(a, b) { return b.length - a.length })
+  for (var i = 0; i < sorted.length; i++) {
+    var m = String(sorted[i] || "")
+    if (m.length < 4) continue
+    out = out.split(m).join("[REDACTED]")
+  }
+  return out
+}

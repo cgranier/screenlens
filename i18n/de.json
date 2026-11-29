@@ -37,6 +37,16 @@
   "prompt.stop": "Stopp",
   "prompt.webSearch": "Web",
   "prompt.webSearchTooltip": "Live-Websuche umschalten (Ctrl+G)",
+  "secret.warning": {
+    "one": "%1 Geheimnis · Schwärzen",
+    "other": "%1 Geheimnisse · Schwärzen"
+  },
+  "secret.redacted": {
+    "one": "%1 geschwärzt",
+    "other": "%1 geschwärzt"
+  },
+  "secret.tooltipUnredacted": "%1 auf dem Bildschirm erkannt · Klicken zum Schwärzen in Bild & Text",
+  "secret.tooltipRedacted": "%1 wird in Screenshot & Text geschwärzt · Klicken zum Rückgängigmachen",
   "voice.start": "Spracheingabe (Superwhisper)",
   "voice.listening": "Hört zu... Ctrl+M drücken oder klicken zum Stoppen",
   "voice.listeningAutoAsk": "Hört zu... Sprach-Hotkey, Enter oder Ctrl+M drücken zum Fragen",

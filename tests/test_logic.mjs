@@ -442,4 +442,44 @@ const invalidModeLaunch = plain(sandbox.parseLaunchPayload('{"mode":"evil","auto
 assert.equal(invalidModeLaunch.mode, "")
 assert.equal(invalidModeLaunch.autoCopy, false)
 
+// Pre-send secret detection & text redaction (#27)
+const secretWords = [
+  { text: "OPENAI_API_KEY=", x: 20, y: 20, w: 130, h: 18, block: 1, par: 1, line: 1 },
+  { text: "sk-proj-abc1234567890XYZ987654", x: 155, y: 20, w: 220, h: 18, block: 1, par: 1, line: 1 },
+  { text: "DB_PASSWORD=myRealProdPass99", x: 20, y: 50, w: 240, h: 18, block: 1, par: 1, line: 2 },
+  { text: "API_KEY=your_key_here", x: 20, y: 80, w: 180, h: 18, block: 1, par: 1, line: 3 },
+  { text: "-----BEGIN", x: 20, y: 110, w: 80, h: 18, block: 1, par: 1, line: 4 },
+  { text: "OPENSSH", x: 105, y: 110, w: 70, h: 18, block: 1, par: 1, line: 4 },
+  { text: "PRIVATE", x: 180, y: 110, w: 60, h: 18, block: 1, par: 1, line: 4 },
+  { text: "KEY-----", x: 245, y: 110, w: 65, h: 18, block: 1, par: 1, line: 4 },
+  { text: "4111", x: 20, y: 140, w: 40, h: 18, block: 1, par: 1, line: 5 },
+  { text: "1111", x: 65, y: 140, w: 40, h: 18, block: 1, par: 1, line: 5 },
+  { text: "1111", x: 110, y: 140, w: 40, h: 18, block: 1, par: 1, line: 5 },
+  { text: "1111", x: 155, y: 140, w: 40, h: 18, block: 1, par: 1, line: 5 },
+  { text: "4111", x: 20, y: 170, w: 40, h: 18, block: 1, par: 1, line: 6 },
+  { text: "1111", x: 65, y: 170, w: 40, h: 18, block: 1, par: 1, line: 6 },
+  { text: "1111", x: 110, y: 170, w: 40, h: 18, block: 1, par: 1, line: 6 },
+  { text: "1112", x: 155, y: 170, w: 40, h: 18, block: 1, par: 1, line: 6 }, // fails Luhn
+  { text: "Hello", x: 500, y: 500, w: 50, h: 18, block: 2, par: 1, line: 1 },
+  { text: "world", x: 555, y: 500, w: 50, h: 18, block: 2, par: 1, line: 1 }
+]
+const foundAll = plain(sandbox.detectSecrets(secretWords, [], ""))
+assert.equal(foundAll.count, 4, "must detect API key, .env password, private key, and Luhn-valid card (ignoring placeholder & bad Luhn)")
+assert.equal(foundAll.logicalRects.length, 4)
+assert.equal(foundAll.types.includes("API Key"), true)
+assert.equal(foundAll.types.includes(".env Secret"), true)
+assert.equal(foundAll.types.includes("Private Key"), true)
+assert.equal(foundAll.types.includes("Payment Card"), true)
+
+// Scoping to a clean region yields 0 secrets
+const cleanScoped = plain(sandbox.detectSecrets(secretWords, [{ x: 480, y: 480, w: 160, h: 60 }], ""))
+assert.equal(cleanScoped.count, 0)
+assert.equal(cleanScoped.logicalRects.length, 0)
+
+// Text redaction scrubs detected secrets cleanly
+const scrubbed = sandbox.redactText("Key is sk-proj-abc1234567890XYZ987654 and DB_PASSWORD=myRealProdPass99", foundAll)
+assert.equal(scrubbed.includes("sk-proj-"), false)
+assert.equal(scrubbed.includes("myRealProdPass99"), false)
+assert.equal(scrubbed.includes("[REDACTED]"), true)
+
 console.log("test_logic.mjs: ALL PASSED")

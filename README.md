@@ -116,6 +116,7 @@ Bar widget: **Left-click** opens Settings (`c` captures, `v` launches Voice Ask)
 
 - **Local-only secret storage:** API keys saved in Settings are stored exclusively in `~/.config/omarchy/screenlens.json` with `0600` (owner-only) permissions—never in `~/.config/omarchy/shell.json` and never passed in command-line arguments. Environment variables (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OLLAMA_HOST`) are also auto-detected.
 - **Zero persistent capture or chat storage:** ScreenLens never saves screenshots or conversation history to disk. Pinned notes and `Ctrl+Z` undo live strictly in RAM for your current session and vanish on unpin or logout; ephemeral `/tmp` captures exist only for the active request and are auto-cleaned.
+- **Pre-send secret warning & 1-click Auto-Redact:** Local OCR automatically scans the active capture scope for API keys, tokens, `.env` secrets, private key headers, and Luhn-valid payment cards. When spotted, a quiet guardrail pill appears on the prompt bar; one click blacks out those exact regions on the outbound screenshot and scrubs matched tokens from outbound text before anything leaves your machine.
 - **No telemetry:** Screenshots and prompts are sent only to the AI provider or local CLI you explicitly choose.
 - **Safe QML rendering:** All dynamic text is rendered through a plain-text wrapper (`PlainText`) to prevent markup injection inside the shell process.
 
