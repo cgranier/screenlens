@@ -37,6 +37,16 @@
   "prompt.stop": "Parar",
   "prompt.webSearch": "Web",
   "prompt.webSearchTooltip": "Alternar pesquisa web ao vivo (Ctrl+G)",
+  "secret.warning": {
+    "one": "%1 segredo · Ocultar",
+    "other": "%1 segredos · Ocultar"
+  },
+  "secret.redacted": {
+    "one": "%1 ocultado",
+    "other": "%1 ocultados"
+  },
+  "secret.tooltipUnredacted": "Detectado %1 na tela · Clique para tarjar na imagem e texto enviados",
+  "secret.tooltipRedacted": "Tarjando %1 na captura e texto enviados · Clique para desfazer",
   "voice.start": "Entrada de voz (Superwhisper)",
   "voice.listening": "Ouvindo... pressione Ctrl+M ou clique para parar",
   "voice.listeningAutoAsk": "Ouvindo... pressione o atalho de voz, Enter ou Ctrl+M para perguntar",
