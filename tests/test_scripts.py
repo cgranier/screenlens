@@ -98,6 +98,48 @@ class ScreenLensTests(unittest.TestCase):
             self.assertTrue(crop_data["ok"])
             self.assertIn("OMARCHY", crop_data["text"].upper())
 
+            # Verify dark-mode full-resolution cropped OCR preserves symbols like "0 ms" & "Base64/JWTs"
+            dark_path = os.path.join(tmp, "dark_ui.png")
+            subprocess.run(
+                [
+                    "magick",
+                    "-size",
+                    "900x120",
+                    "xc:#181a22",
+                    "-fill",
+                    "#dce0ee",
+                    "-font",
+                    "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf",
+                    "-pointsize",
+                    "18",
+                    "-annotate",
+                    "+24+65",
+                    "0 ms Local Decoders: Base64/JWTs & @omarchy",
+                    dark_path,
+                ],
+                check=True,
+                capture_output=True,
+            )
+            self.assertTrue(ocr_mod.is_dark_region(dark_path))
+            dark_proc = subprocess.run(
+                [
+                    "python3",
+                    os.path.join(ROOT_DIR, "scripts/ocr.py"),
+                    dark_path,
+                    "--crop",
+                    "10,20,880,80",
+                    "--text-only",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            dark_data = json.loads(dark_proc.stdout)
+            self.assertTrue(dark_data["ok"])
+            self.assertIn("0 ms", dark_data["text"])
+            self.assertIn("Local Decoders", dark_data["text"])
+            self.assertIn("JWT", dark_data["text"])
+
             # Verify multi-PSM fallback triggers when psm 6 returns empty
             calls = []
             orig_run = ocr_mod.run_tesseract_text
