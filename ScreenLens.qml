@@ -1731,19 +1731,10 @@ Item {
 
         Ui.Button {
           foreground: root.fgColor
-          visible: root.selectedText.length > 0
-          text: strings.t("action.copyAndClose")
-          iconText: "󰅎"
-          tooltipText: strings.t("action.copyAndCloseTooltip")
-          onClicked: root.copyTextAndClose(root.selectedText)
-        }
-
-        Ui.Button {
-          foreground: root.fgColor
           visible: !!root.selectionRect
           text: strings.t("chip.extractText")
           iconText: "󰗧"
-          onClicked: root.extractAndCopyText()
+          onClicked: root.extractAndCopyText(false)
         }
 
         Ui.Button {
@@ -1751,7 +1742,19 @@ Item {
           visible: !!root.selectionRect
           text: strings.t("action.copy")
           iconText: "󰋩"
-          onClicked: root.copySelectedImage()
+          onClicked: root.copySelectedImage(false)
+        }
+
+        Ui.Button {
+          foreground: root.fgColor
+          visible: root.selectedText.length > 0 || !!root.selectionRect
+          text: strings.t("action.copyAndClose")
+          iconText: "󰅎"
+          tooltipText: strings.t("action.copyAndCloseTooltip")
+          onClicked: {
+            if (root.selectedText.length > 0) root.copyTextAndClose(root.selectedText)
+            else if (root.selectionRect) root.copySelectedImage(true)
+          }
         }
 
         Ui.Button {
@@ -1764,8 +1767,8 @@ Item {
 
         Ui.Button {
           foreground: root.fgColor
-          text: strings.t("action.handoff")
           iconText: "󰆍"
+          tooltipText: strings.t("action.handoff")
           onClicked: root.handoffToAgent()
         }
 
