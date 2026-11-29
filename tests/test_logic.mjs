@@ -497,4 +497,95 @@ assert.equal(splitOcr.logicalRects.length, 1)
 assert.equal(splitOcr.logicalRects[0].x <= 54, true, "redaction bar must start on first part")
 assert.equal(splitOcr.logicalRects[0].x + splitOcr.logicalRects[0].w >= 458, true, "redaction bar must span full split secret end-to-end")
 
+// 0 ms Local Dev & Color Utility Pills (#37)
+const hexColor = plain(sandbox.evaluateLocalUtility("#7aa2f7"))
+assert.equal(hexColor.kind, "color")
+assert.equal(hexColor.swatch, "#7aa2f7")
+assert.equal(hexColor.label, "rgb(122, 162, 247)")
+assert.equal(hexColor.detail.includes("hsl("), true)
+
+const rgbColor = plain(sandbox.evaluateLocalUtility("rgb(247, 118, 142)"))
+assert.equal(rgbColor.kind, "color")
+assert.equal(rgbColor.swatch, "#f7768e")
+assert.equal(rgbColor.label, "#f7768e")
+
+const hslColor = plain(sandbox.evaluateLocalUtility("hsl(0, 100%, 50%)"))
+assert.equal(hslColor.kind, "color")
+assert.equal(hslColor.swatch, "#ff0000")
+
+const epochSec = plain(sandbox.evaluateLocalUtility("1732896000", { nowDate: new Date("2024-11-29T18:00:00Z") }))
+assert.equal(epochSec.kind, "epoch")
+assert.equal(epochSec.copyValue, "2024-11-29T16:00:00Z")
+assert.equal(epochSec.detail.includes("2h ago"), true)
+
+const epochMs = plain(sandbox.evaluateLocalUtility("1732896000000", { nowDate: new Date("2024-11-29T16:00:00Z") }))
+assert.equal(epochMs.kind, "epoch")
+assert.equal(epochMs.copyValue, "2024-11-29T16:00:00Z")
+assert.equal(sandbox.evaluateLocalUtility("9999999999"), null, "out-of-range 10-digit number must not trigger epoch")
+
+const cron1 = plain(sandbox.evaluateLocalUtility("*/5 * * * *"))
+assert.equal(cron1.kind, "cron")
+assert.equal(cron1.label, "Every 5 min")
+
+const cron2 = plain(sandbox.evaluateLocalUtility("30 9 * * 1-5"))
+assert.equal(cron2.kind, "cron")
+assert.equal(cron2.label, "Mon–Fri at 09:30")
+
+const cron3 = plain(sandbox.evaluateLocalUtility("0 */6 * * *"))
+assert.equal(cron3.kind, "cron")
+assert.equal(cron3.label, "Every 6h")
+assert.equal(plain(sandbox.evaluateLocalUtility("• 30 9 * * 1-5")).label, "Mon–Fri at 09:30")
+assert.equal(plain(sandbox.evaluateLocalUtility("+ */5 * * * *")).label, "Every 5 min")
+assert.equal(plain(sandbox.evaluateLocalUtility("30 9 ∗ ∗ 1–5")).label, "Mon–Fri at 09:30")
+// Real Tesseract OCR confusions on monospace '*' -> 'x' and '*/N' -> '%/N'
+assert.equal(plain(sandbox.evaluateLocalUtility("30 9 x x 1-5")).label, "Mon–Fri at 09:30")
+assert.equal(plain(sandbox.evaluateLocalUtility("0 %/6 x x *")).label, "Every 6h")
+assert.equal(sandbox.evaluateLocalUtility("10 x 20 x 5"), null, "3D dimensions must not trigger cron")
+assert.equal(sandbox.evaluateLocalUtility("99 99 * * *"), null)
+
+const cidr = plain(sandbox.evaluateLocalUtility("10.0.0.42/24"))
+assert.equal(cidr.kind, "cidr")
+assert.equal(cidr.label.includes("254 hosts"), true)
+assert.equal(cidr.detail.includes("10.0.0.1–10.0.0.254"), true)
+assert.equal(sandbox.evaluateLocalUtility("999.0.0.1/24"), null)
+
+const jwtSample = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjYXJsb3MiLCJyb2xlIjoiYWRtaW4iLCJleHAiOjE4MDAwMDAwMDB9.signature12345"
+const jwtRes = plain(sandbox.evaluateLocalUtility(jwtSample))
+assert.equal(jwtRes.kind, "jwt")
+assert.equal(jwtRes.label.includes("sub=carlos"), true)
+assert.equal(jwtRes.label.includes("role=admin"), true)
+assert.equal(jwtRes.copyValue.includes('"sub": "carlos"'), true)
+
+const b64Res = plain(sandbox.evaluateLocalUtility("SGVsbG8gT21hcmNoeSE="))
+assert.equal(b64Res.kind, "base64")
+assert.equal(b64Res.copyValue, "Hello Omarchy!")
+assert.equal(sandbox.evaluateLocalUtility("Document"), null, "plain English word must not trigger Base64")
+
+// Auto 'Compare #1 & #2' smart action on 2+ pinned regions (#29)
+const compare2 = plain(sandbox.detectScreenContext({
+  words: [],
+  codes: [],
+  selectionRects: [{ x: 10, y: 10, w: 100, h: 100 }, { x: 200, y: 10, w: 100, h: 100 }],
+  selectedText: "",
+  windowClass: "chromium"
+}))
+assert.equal(compare2[0].kind, "compare_regions")
+assert.equal(compare2[0].labelKey, "chip.compareTwo")
+assert.equal(compare2[0].count, 2)
+
+const compare3 = plain(sandbox.detectScreenContext({
+  words: [],
+  codes: [],
+  selectionRects: [
+    { x: 10, y: 10, w: 80, h: 80 },
+    { x: 110, y: 10, w: 80, h: 80 },
+    { x: 210, y: 10, w: 80, h: 80 }
+  ],
+  selectedText: "",
+  windowClass: "chromium"
+}))
+assert.equal(compare3[0].kind, "compare_regions")
+assert.equal(compare3[0].labelKey, "chip.compareMany")
+assert.equal(compare3[0].count, 3)
+
 console.log("test_logic.mjs: ALL PASSED")

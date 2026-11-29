@@ -87,6 +87,14 @@ Item {
     }
     return null
   }
+  readonly property var activeCompareAction: {
+    if (root.selectionRects.length < 2 || !Array.isArray(root.contextActions)) return null
+    for (var i = 0; i < root.contextActions.length; i++) {
+      var act = root.contextActions[i]
+      if (act && act.kind === "compare_regions") return act
+    }
+    return null
+  }
   property string croppedUtilityText: ""
   readonly property bool regionHasText: {
     if (root.selectedText.trim().length > 0) return true
@@ -756,12 +764,26 @@ Item {
     root.dismiss()
   }
 
+  function contextActionLabel(action) {
+    if (!action || !action.labelKey) return ""
+    if (action.kind === "compare_regions" && Number(action.count || 0) > 2) {
+      return strings.t(action.labelKey).arg(Commons.I18n.formatNumber(Number(action.count)))
+    }
+    return strings.t(action.labelKey)
+  }
+
   function runContextAction(action) {
     if (!action || !action.kind) return
     if (action.kind === "qr_open") {
       root.openSafeQrUrl(action.payload)
     } else if (action.kind === "qr_copy") {
       root.copyText(action.payload)
+    } else if (action.kind === "compare_regions") {
+      var n = Math.max(2, root.selectionRects.length)
+      var promptText = n === 2
+        ? "Compare pinned regions #1 and #2 side by side. Highlight key differences, similarities, and any notable discrepancies concisely."
+        : ("Compare the " + n + " pinned regions (#1 to #" + n + ") side by side. Highlight key differences, similarities, and any notable discrepancies concisely.")
+      root.submitPrompt(promptText, "vision")
     } else if (action.kind === "diagnose") {
       root.submitPrompt(
         "Diagnose the error, stack trace, or failure shown here. Briefly explain the root cause and give the exact fix or command.",
@@ -1738,7 +1760,20 @@ Item {
             anchors.centerIn: parent
             spacing: Style.space(5)
 
+            // Live color preview dot when localUtilityResult is a color (#hex / rgb / hsl)
+            Rectangle {
+              visible: !!(root.localUtilityResult && root.localUtilityResult.swatch)
+              anchors.verticalCenter: parent.verticalCenter
+              width: Style.space(10)
+              height: Style.space(10)
+              radius: width / 2
+              color: (root.localUtilityResult && root.localUtilityResult.swatch) ? root.localUtilityResult.swatch : "transparent"
+              border.width: 1
+              border.color: Util.alpha(root.onAccentInk, 0.55)
+            }
+
             PlainText {
+              visible: !(root.localUtilityResult && root.localUtilityResult.swatch)
               anchors.verticalCenter: parent.verticalCenter
               text: root.localUtilityResult ? root.localUtilityResult.icon : "󰃬"
               color: root.onAccentInk
@@ -1778,10 +1813,19 @@ Item {
         Ui.Button {
           foreground: root.fgColor
           visible: !!root.activeQrAction
-          text: root.activeQrAction ? strings.t(root.activeQrAction.labelKey) : ""
+          text: root.activeQrAction ? root.contextActionLabel(root.activeQrAction) : ""
           iconText: root.activeQrAction ? root.activeQrAction.icon : "󰐲"
           selected: true
           onClicked: if (root.activeQrAction) root.runContextAction(root.activeQrAction)
+        }
+
+        Ui.Button {
+          foreground: root.fgColor
+          visible: !!root.activeCompareAction
+          text: root.activeCompareAction ? root.contextActionLabel(root.activeCompareAction) : ""
+          iconText: root.activeCompareAction ? root.activeCompareAction.icon : "󱒒"
+          selected: true
+          onClicked: if (root.activeCompareAction) root.runContextAction(root.activeCompareAction)
         }
 
         Ui.Button {
@@ -2524,7 +2568,7 @@ Item {
 
               PlainText {
                 anchors.verticalCenter: parent.verticalCenter
-                text: strings.t(modelData.labelKey)
+                text: root.contextActionLabel(modelData)
                 color: root.onAccentInk
                 font.family: root.uiFont
                 font.pixelSize: Style.font.bodySmall

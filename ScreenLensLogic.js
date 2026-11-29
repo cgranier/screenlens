@@ -687,8 +687,19 @@ function detectScreenContext(opts) {
     })
   }
 
-  // 2. Stack traces, compiler errors, HTTP errors, crash diagnostics.
-  if (detectErrorSignal(activeText, o.windowClass)) {
+  // 2. Multi-region pin comparison (Shift+drag 2+ regions -> Compare #1 & #2).
+  if (actions.length < 2 && rects.length >= 2) {
+    actions.push({
+      kind: "compare_regions",
+      icon: "󱒒",
+      labelKey: rects.length === 2 ? "chip.compareTwo" : "chip.compareMany",
+      count: rects.length,
+      payload: ""
+    })
+  }
+
+  // 3. Stack traces, compiler errors, HTTP errors, crash diagnostics.
+  if (actions.length < 2 && detectErrorSignal(activeText, o.windowClass)) {
     actions.push({
       kind: "diagnose",
       icon: "󰃤",
@@ -697,7 +708,7 @@ function detectScreenContext(opts) {
     })
   }
 
-  // 3. Tabular data (aligned multi-column OCR word grid).
+  // 4. Tabular data (aligned multi-column OCR word grid).
   if (actions.length < 2 && detectTableLayout(activeWords, { hasSelection: rects.length > 0 })) {
     actions.push({
       kind: "extract_table",
@@ -1288,13 +1299,386 @@ function _cleanUtilityInput(text) {
   return s.trim()
 }
 
+// Pure-JS Base64 / Base64URL decoder returning UTF-8 string or null if invalid/binary.
+function _decodeBase64Utf8(raw, urlSafe) {
+  var s = String(raw || "").trim()
+  if (urlSafe) {
+    s = s.replace(/-/g, "+").replace(/_/g, "/")
+    while (s.length % 4 !== 0) s += "="
+  } else {
+    if (s.length % 4 !== 0) return null
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s)) return null
+  var alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  var bytes = []
+  for (var i = 0; i < s.length; i += 4) {
+    var c1 = alpha.indexOf(s[i])
+    var c2 = alpha.indexOf(s[i + 1])
+    var c3 = s[i + 2] === "=" ? -1 : alpha.indexOf(s[i + 2])
+    var c4 = s[i + 3] === "=" ? -1 : alpha.indexOf(s[i + 3])
+    if (c1 < 0 || c2 < 0 || (s[i + 2] !== "=" && c3 < 0) || (s[i + 3] !== "=" && c4 < 0)) return null
+    var n = (c1 << 18) | (c2 << 12) | ((c3 < 0 ? 0 : c3) << 6) | (c4 < 0 ? 0 : c4)
+    bytes.push((n >> 16) & 255)
+    if (c3 >= 0) bytes.push((n >> 8) & 255)
+    if (c4 >= 0) bytes.push(n & 255)
+  }
+  var pct = ""
+  for (var b = 0; b < bytes.length; b++) {
+    var v = bytes[b]
+    // Reject non-printable control bytes (keep tab/LF/CR)
+    if (v < 32 && v !== 9 && v !== 10 && v !== 13) return null
+    if (v === 127) return null
+    pct += "%" + (v < 16 ? "0" : "") + v.toString(16)
+  }
+  try {
+    return decodeURIComponent(pct)
+  } catch (e) {
+    return null
+  }
+}
+
+function _rgbToHex(r, g, b) {
+  function h(v) {
+    var s = Math.max(0, Math.min(255, Math.round(v))).toString(16)
+    return s.length < 2 ? ("0" + s) : s
+  }
+  return "#" + h(r) + h(g) + h(b)
+}
+
+function _rgbToHsl(r, g, b) {
+  var rn = r / 255, gn = g / 255, bn = b / 255
+  var max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn)
+  var h = 0, s = 0, l = (max + min) / 2
+  if (max !== min) {
+    var d = max - min
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+    if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0)
+    else if (max === gn) h = (bn - rn) / d + 2
+    else h = (rn - gn) / d + 4
+    h *= 60
+  }
+  return "hsl(" + Math.round(h) + ", " + Math.round(s * 100) + "%, " + Math.round(l * 100) + "%)"
+}
+
+function _hslToRgb(h, sPct, lPct) {
+  var hn = ((h % 360) + 360) % 360
+  var s = Math.max(0, Math.min(100, sPct)) / 100
+  var l = Math.max(0, Math.min(100, lPct)) / 100
+  var c = (1 - Math.abs(2 * l - 1)) * s
+  var x = c * (1 - Math.abs(((hn / 60) % 2) - 1))
+  var m = l - c / 2
+  var r1 = 0, g1 = 0, b1 = 0
+  if (hn < 60) { r1 = c; g1 = x }
+  else if (hn < 120) { r1 = x; g1 = c }
+  else if (hn < 180) { g1 = c; b1 = x }
+  else if (hn < 240) { g1 = x; b1 = c }
+  else if (hn < 300) { r1 = x; b1 = c }
+  else { r1 = c; b1 = x }
+  return [Math.round((r1 + m) * 255), Math.round((g1 + m) * 255), Math.round((b1 + m) * 255)]
+}
+
+function _evalColorUtility(clean) {
+  var r = -1, g = -1, b = -1, srcKind = ""
+  var hexM = clean.match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/)
+  if (hexM) {
+    var hx = hexM[1]
+    if (hx.length === 3) hx = hx[0] + hx[0] + hx[1] + hx[1] + hx[2] + hx[2]
+    r = parseInt(hx.slice(0, 2), 16)
+    g = parseInt(hx.slice(2, 4), 16)
+    b = parseInt(hx.slice(4, 6), 16)
+    srcKind = "hex"
+  }
+  var rgbM = !srcKind && clean.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*[0-9.]+%?)?\s*\)$/i)
+  if (rgbM) {
+    r = parseInt(rgbM[1], 10); g = parseInt(rgbM[2], 10); b = parseInt(rgbM[3], 10)
+    if (r <= 255 && g <= 255 && b <= 255) srcKind = "rgb"
+  }
+  var hslM = !srcKind && clean.match(/^hsla?\(\s*(\d{1,3})(?:deg)?\s*,\s*(\d{1,3})%\s*,\s*(\d{1,3})%(?:\s*,\s*[0-9.]+%?)?\s*\)$/i)
+  if (hslM) {
+    var hVal = parseInt(hslM[1], 10), sVal = parseInt(hslM[2], 10), lVal = parseInt(hslM[3], 10)
+    if (hVal <= 360 && sVal <= 100 && lVal <= 100) {
+      var rgb = _hslToRgb(hVal, sVal, lVal)
+      r = rgb[0]; g = rgb[1]; b = rgb[2]
+      srcKind = "hsl"
+    }
+  }
+  if (!srcKind) return null
+  var hex = _rgbToHex(r, g, b)
+  var rgbStr = "rgb(" + r + ", " + g + ", " + b + ")"
+  var hslStr = _rgbToHsl(r, g, b)
+  var primary = srcKind === "hex" ? rgbStr : hex
+  return {
+    kind: "color",
+    icon: "󰏘",
+    swatch: hex,
+    label: primary,
+    copyValue: primary,
+    detail: hex + " · " + rgbStr + " · " + hslStr
+  }
+}
+
+function _pad2(n) { return n < 10 ? ("0" + n) : String(n) }
+
+function _formatRelativeDelta(msDiff) {
+  var absSec = Math.round(Math.abs(msDiff) / 1000)
+  var future = msDiff > 0
+  if (absSec < 60) return future ? ("in " + absSec + "s") : (absSec + "s ago")
+  var mins = Math.round(absSec / 60)
+  if (mins < 60) return future ? ("in " + mins + "m") : (mins + "m ago")
+  var hrs = Math.round(mins / 60)
+  if (hrs < 48) return future ? ("in " + hrs + "h") : (hrs + "h ago")
+  var days = Math.round(hrs / 24)
+  if (days < 365) return future ? ("in " + days + "d") : (days + "d ago")
+  var yrs = (days / 365).toFixed(1).replace(/\.0$/, "")
+  return future ? ("in " + yrs + "y") : (yrs + "y ago")
+}
+
+function _evalEpochUtility(clean, nowDate) {
+  if (!/^\d{10}$/.test(clean) && !/^\d{13}$/.test(clean)) return null
+  var rawNum = Number(clean)
+  var isMs = clean.length === 13
+  var ms = isMs ? rawNum : (rawNum * 1000)
+  // Restrict to realistic Unix timestamps (2001-09-09 .. 2049-03-22) to avoid random IDs
+  if (ms < 1000000000000 || ms > 2500000000000) return null
+  var dt = new Date(ms)
+  if (isNaN(dt.getTime())) return null
+  var iso = dt.toISOString().replace(/\.\d{3}Z$/, "Z")
+  var shortUtc = dt.getUTCFullYear() + "-" + _pad2(dt.getUTCMonth() + 1) + "-" + _pad2(dt.getUTCDate())
+    + " " + _pad2(dt.getUTCHours()) + ":" + _pad2(dt.getUTCMinutes()) + " UTC"
+  var refNow = (nowDate && typeof nowDate.getTime === "function") ? nowDate : new Date()
+  var rel = _formatRelativeDelta(ms - refNow.getTime())
+  return {
+    kind: "epoch",
+    icon: "󰃰",
+    label: shortUtc,
+    copyValue: iso,
+    detail: clean + (isMs ? " (ms)" : " (s)") + " = " + iso + " (" + rel + ")"
+  }
+}
+
+function _evalCronUtility(clean) {
+  var rawParts = clean.split(/\s+/)
+  if (rawParts.length !== 5) return null
+  var parts = []
+  var hadRealStarOrSlash = false
+  var ocrWildcardCount = 0
+  for (var p = 0; p < 5; p++) {
+    var tok = rawParts[p]
+    if (tok.indexOf("*") !== -1 || tok.indexOf("/") !== -1) hadRealStarOrSlash = true
+    // Tesseract frequently OCRs monospace '*' as 'x', '×', or '+' and '*/N' as '%/N' or 'x/N'.
+    if (/^[xX×+]$/.test(tok)) {
+      tok = "*"
+      ocrWildcardCount++
+    } else if (/^[xX×%+¥]\/(\d{1,2})$/.test(tok)) {
+      tok = "*/" + tok.slice(2)
+      hadRealStarOrSlash = true
+    }
+    parts.push(tok)
+  }
+  var fieldRe = /^(\*|\d{1,2}|\*\/\d{1,2}|\d{1,2}-\d{1,2}|\d{1,2}(?:,\d{1,2})+)$/
+  var wildOrStepCount = 0
+  for (var i = 0; i < 5; i++) {
+    if (!fieldRe.test(parts[i])) return null
+    if (parts[i] === "*" || parts[i].indexOf("*/") === 0) wildOrStepCount++
+  }
+  if (wildOrStepCount === 0) return null
+  // Guard against 3D dimensions like "10 x 20 x 5": if wildcards came solely from OCR 'x'
+  // (no real '*' or '/'), require adjacent wildcards or a range/step in the remaining fields.
+  if (!hadRealStarOrSlash && ocrWildcardCount > 0) {
+    var hasAdjacentWild = false
+    for (var a = 0; a < 4; a++) {
+      if (parts[a] === "*" && parts[a + 1] === "*") hasAdjacentWild = true
+    }
+    if (!hasAdjacentWild) return null
+  }
+  var normalizedCron = parts.join(" ")
+  var min = parts[0], hr = parts[1], dom = parts[2], mon = parts[3], dow = parts[4]
+  function inRange(val, lo, hi) {
+    if (val === "*") return true
+    var stepM = val.match(/^\*\/(\d+)$/)
+    if (stepM) { var st = parseInt(stepM[1], 10); return st >= 1 && st <= hi }
+    var nums = val.split(/[-,]/)
+    for (var k = 0; k < nums.length; k++) {
+      var n = parseInt(nums[k], 10)
+      if (!isFinite(n) || n < lo || n > hi) return false
+    }
+    return true
+  }
+  if (!inRange(min, 0, 59) || !inRange(hr, 0, 23) || !inRange(dom, 1, 31) || !inRange(mon, 1, 12) || !inRange(dow, 0, 7)) {
+    return null
+  }
+  var dowNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+  function dowLabel(d) {
+    if (d === "*") return ""
+    if (d === "1-5") return "Mon–Fri"
+    if (d === "0,6" || d === "6,0") return "weekends"
+    var rm = d.match(/^(\d)-(\d)$/)
+    if (rm) return dowNames[parseInt(rm[1], 10)] + "–" + dowNames[parseInt(rm[2], 10)]
+    if (/^\d$/.test(d)) return dowNames[parseInt(d, 10)]
+    return "days " + d
+  }
+  var summary = ""
+  if (min === "*" && hr === "*" && dom === "*" && mon === "*" && dow === "*") {
+    summary = "Every minute"
+  } else if (/^\*\/\d+$/.test(min) && hr === "*" && dom === "*" && mon === "*" && dow === "*") {
+    summary = "Every " + min.slice(2) + " min"
+  } else if (min === "0" && hr === "*" && dom === "*" && mon === "*" && dow === "*") {
+    summary = "Every hour"
+  } else if (/^\d+$/.test(min) && /^\*\/\d+$/.test(hr) && dom === "*" && mon === "*" && dow === "*") {
+    summary = "Every " + hr.slice(2) + "h" + (min === "0" ? "" : (" at :" + _pad2(parseInt(min, 10))))
+  } else if (/^\d+$/.test(min) && /^\d+$/.test(hr) && dom === "*" && mon === "*") {
+    var timeStr = _pad2(parseInt(hr, 10)) + ":" + _pad2(parseInt(min, 10))
+    var dStr = dowLabel(dow)
+    summary = dStr ? (dStr + " at " + timeStr) : ("Daily at " + timeStr)
+  } else if (/^\d+$/.test(min) && /^\d+$/.test(hr) && /^\d+$/.test(dom) && mon === "*" && dow === "*") {
+    summary = "Day " + dom + " monthly at " + _pad2(parseInt(hr, 10)) + ":" + _pad2(parseInt(min, 10))
+  } else {
+    var bits = []
+    bits.push(min === "*" ? "every min" : ("min " + min))
+    if (hr !== "*") bits.push("hr " + hr)
+    if (dom !== "*") bits.push("day " + dom)
+    if (mon !== "*") bits.push("mo " + mon)
+    if (dow !== "*") bits.push(dowLabel(dow))
+    summary = bits.join(", ")
+  }
+  return {
+    kind: "cron",
+    icon: "󰅐",
+    label: summary,
+    copyValue: summary,
+    detail: "Cron " + normalizedCron + " · " + summary
+  }
+}
+
+function _evalCidrUtility(clean) {
+  var m = clean.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/)
+  if (!m) return null
+  var o1 = parseInt(m[1], 10), o2 = parseInt(m[2], 10), o3 = parseInt(m[3], 10), o4 = parseInt(m[4], 10)
+  var prefix = parseInt(m[5], 10)
+  if (o1 > 255 || o2 > 255 || o3 > 255 || o4 > 255 || prefix < 0 || prefix > 32) return null
+  var ip = (((o1 << 24) >>> 0) | (o2 << 16) | (o3 << 8) | o4) >>> 0
+  var mask = prefix === 0 ? 0 : ((0xFFFFFFFF << (32 - prefix)) >>> 0)
+  var net = (ip & mask) >>> 0
+  var bcast = (net | (~mask >>> 0)) >>> 0
+  function ipStr(n) {
+    return ((n >>> 24) & 255) + "." + ((n >>> 16) & 255) + "." + ((n >>> 8) & 255) + "." + (n & 255)
+  }
+  var total = Math.pow(2, 32 - prefix)
+  var usable = prefix === 32 ? 1 : (prefix === 31 ? 2 : Math.max(0, total - 2))
+  var first = prefix >= 31 ? net : ((net + 1) >>> 0)
+  var last = prefix >= 31 ? bcast : ((bcast - 1) >>> 0)
+  var rangeStr = prefix === 32 ? ipStr(net) : (ipStr(first) + "–" + ipStr(last))
+  var usableLabel = usable.toLocaleString ? usable.toLocaleString("en-US") : String(usable)
+  var label = usableLabel + (usable === 1 ? " host" : " hosts") + " (" + ipStr(net) + "/" + prefix + ")"
+  var detail = ipStr(net) + "/" + prefix + " · " + usableLabel + " usable (" + rangeStr + ")"
+  return {
+    kind: "cidr",
+    icon: "󰩠",
+    label: label,
+    copyValue: detail,
+    detail: detail
+  }
+}
+
+function _evalJwtOrBase64Utility(rawInput) {
+  var s = String(rawInput || "").trim().replace(/^["'`(\[]+|["'`)\],;]+$/g, "")
+  if (s.length < 8 || s.length > 1024 || /\s/.test(s)) return null
+
+  // 1. JWT payload decoder (header.payload.signature)
+  if (/^eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$/.test(s)) {
+    var segs = s.split(".")
+    var decodedPayload = _decodeBase64Utf8(segs[1], true)
+    if (decodedPayload) {
+      try {
+        var obj = JSON.parse(decodedPayload)
+        if (obj && typeof obj === "object") {
+          var summaryBits = []
+          if (obj.sub !== undefined) summaryBits.push("sub=" + String(obj.sub).slice(0, 16))
+          if (obj.role !== undefined) summaryBits.push("role=" + String(obj.role).slice(0, 12))
+          if (typeof obj.exp === "number" && obj.exp > 1000000000) {
+            var expDt = new Date(obj.exp * 1000)
+            if (!isNaN(expDt.getTime())) {
+              summaryBits.push("exp " + expDt.toISOString().slice(0, 10))
+            }
+          }
+          var pretty = JSON.stringify(obj, null, 2)
+          var lbl = summaryBits.length > 0 ? ("JWT: " + summaryBits.join(" · ")) : "JWT payload decoded"
+          return {
+            kind: "jwt",
+            icon: "󰘦",
+            label: lbl,
+            copyValue: pretty,
+            detail: "Decoded JWT payload: " + decodedPayload.slice(0, 120)
+          }
+        }
+      } catch (e) {}
+    }
+  }
+
+  // 2. High-confidence Base64 (must be valid length, non-word shape, and 100% printable text)
+  if (s.length >= 8 && s.length <= 256 && s.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(s)) {
+    // Guard against ordinary CamelCase or English words: require padding '=', '+'/'/', or mixed digits+letters
+    var hasPadOrSym = /[=+/]/.test(s)
+    var hasDigitAndMixed = /[0-9]/.test(s) && /[a-z]/.test(s) && /[A-Z]/.test(s)
+    if (hasPadOrSym || hasDigitAndMixed) {
+      var decoded = _decodeBase64Utf8(s, false)
+      if (decoded && decoded.trim().length >= 3) {
+        var printableRatio = decoded.replace(/[^\x20-\x7E\t\n\r]/g, "").length / decoded.length
+        if (printableRatio >= 0.9) {
+          var oneLine = decoded.replace(/\s+/g, " ").trim()
+          var preview = oneLine.length > 32 ? (oneLine.slice(0, 31) + "…") : oneLine
+          return {
+            kind: "base64",
+            icon: "󰘦",
+            label: "→ " + preview,
+            copyValue: decoded,
+            detail: "Base64 decoded: " + oneLine.slice(0, 120)
+          }
+        }
+      }
+    }
+  }
+  return null
+}
+
 // Evaluates short selected text locally (0 ms, zero API calls, zero eval) for
-// temperature, common unit conversions, timezones, percentages, and arithmetic.
+// colors, Unix epochs, cron schedules, CIDR subnets, JWT/Base64, temperature,
+// common unit conversions, timezones, percentages, and arithmetic.
 function evaluateLocalUtility(text, opts) {
-  var clean = _cleanUtilityInput(text)
+  var rawStr = String(text || "").trim()
+  if (rawStr.length < 2 || rawStr.length > 1024) return null
+
+  // Allow longer tokens for JWT / Base64 before applying the 64-char formula guard
+  var jwtOrB64 = _evalJwtOrBase64Utility(rawStr)
+  if (jwtOrB64) return jwtOrB64
+
+  // Standard 5-field Cron schedules (strip bullets/wrappers without stripping '*' wildcards)
+  var cronRaw = rawStr
+    .replace(/[∗✱﹡]/g, "*")
+    .replace(/[–—]/g, "-")
+    .replace(/^[\s•◦▪▸►›→\-+>·,:;'"`(\[]+|[\s•◦▪·.,;:'"`)\]]+$/g, "")
+    .trim()
+  if (cronRaw.length >= 9 && cronRaw.length <= 64) {
+    var cronRes = _evalCronUtility(cronRaw)
+    if (cronRes) return cronRes
+  }
+
+  var clean = _cleanUtilityInput(rawStr)
   if (clean.length < 2 || clean.length > 64) return null
 
   var o = opts || ({})
+
+  // 0a. Color codes (#hex, rgb(), hsl()) with live preview swatch
+  var colorRes = _evalColorUtility(clean)
+  if (colorRes) return colorRes
+
+  // 0b. Unix epoch timestamps (10-digit seconds or 13-digit milliseconds)
+  var epochRes = _evalEpochUtility(clean, o.nowDate)
+  if (epochRes) return epochRes
+
+  // 0c. IPv4 CIDR subnet calculations
+  var cidrRes = _evalCidrUtility(clean)
+  if (cidrRes) return cidrRes
 
   // 1. Temperature (°F <-> °C, K -> °C)
   var tempMatch = clean.match(/^([+-]?\d+(?:\.\d+)?)\s*(?:(°|º|deg(?:rees?)?)\s*)?(fahrenheit|celsius|kelvin|[CFK])$/i)
