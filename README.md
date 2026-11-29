@@ -106,10 +106,11 @@ Then optionally delete:
 | `Alt + 1..4` | Explain / Summarize / Translate / Extract Text |
 | `Alt + 5..6` | Trigger detected Smart Context Action (QR / Diagnose / Extract Table) |
 | `Ctrl + C` | Copy selected text, latest answer, or cropped region |
+| `Ctrl + Shift + C` | **Copy & Close** — copy selected text, answer, or crop and dismiss overlay |
 | `Ctrl + Shift + Enter` | Hand off screenshot + text + chat to your coding agent |
 | `Esc` | Stop voice / cancel streaming / clear selection / dismiss |
 
-Bar widget: **Left-click** opens Settings (`c` captures, `v` launches Voice Ask), **Right-click** summons the ScreenLens overlay immediately.
+Bar widget: **Left-click** opens Settings (`c` captures, `t` launches 1-gesture Instant Text Grab, `v` launches Voice Ask), **Right-click** summons the ScreenLens overlay immediately. You can also summon straight into 1-gesture text grabber mode from any keybind with `omarchy-shell shell summon io.github.cgranier.screenlens '{"mode":"text","autoCopy":true}'`.
 
 ## Privacy & Security
 

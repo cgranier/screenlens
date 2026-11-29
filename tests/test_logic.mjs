@@ -170,18 +170,18 @@ assert.equal(
   "",
   "late auto-paste after voice auto-submit clears input must be stripped"
 )
-assert.deepEqual(plain(sandbox.parseLaunchPayload("")), { voice: false, autoSubmit: null, continueFile: "", restoreFile: "" })
-assert.deepEqual(plain(sandbox.parseLaunchPayload('{"voice":true}')), { voice: true, autoSubmit: null, continueFile: "", restoreFile: "" })
-assert.deepEqual(plain(sandbox.parseLaunchPayload('{"voiceAutoSubmit":true}')), { voice: true, autoSubmit: true, continueFile: "", restoreFile: "" })
-assert.deepEqual(plain(sandbox.parseLaunchPayload('{"voice":true,"autoSubmit":false}')), { voice: true, autoSubmit: false, continueFile: "", restoreFile: "" })
+assert.deepEqual(plain(sandbox.parseLaunchPayload("")), { voice: false, autoSubmit: null, mode: "", autoCopy: false, continueFile: "", restoreFile: "" })
+assert.deepEqual(plain(sandbox.parseLaunchPayload('{"voice":true}')), { voice: true, autoSubmit: null, mode: "", autoCopy: false, continueFile: "", restoreFile: "" })
+assert.deepEqual(plain(sandbox.parseLaunchPayload('{"voiceAutoSubmit":true}')), { voice: true, autoSubmit: true, mode: "", autoCopy: false, continueFile: "", restoreFile: "" })
+assert.deepEqual(plain(sandbox.parseLaunchPayload('{"voice":true,"autoSubmit":false}')), { voice: true, autoSubmit: false, mode: "", autoCopy: false, continueFile: "", restoreFile: "" })
 assert.deepEqual(plain(sandbox.parseLaunchPayload('{"continueFile":"/tmp/omarchy-screenlens-ipc-1000-1700000000000-abcdef123456.json"}')), {
-  voice: false, autoSubmit: null, continueFile: "/tmp/omarchy-screenlens-ipc-1000-1700000000000-abcdef123456.json", restoreFile: ""
+  voice: false, autoSubmit: null, mode: "", autoCopy: false, continueFile: "/tmp/omarchy-screenlens-ipc-1000-1700000000000-abcdef123456.json", restoreFile: ""
 })
-assert.deepEqual(plain(sandbox.parseLaunchPayload('{"continueFile":"/etc/passwd"}')), { voice: false, autoSubmit: null, continueFile: "", restoreFile: "" })
+assert.deepEqual(plain(sandbox.parseLaunchPayload('{"continueFile":"/etc/passwd"}')), { voice: false, autoSubmit: null, mode: "", autoCopy: false, continueFile: "", restoreFile: "" })
 assert.deepEqual(plain(sandbox.parseLaunchPayload('{"restoreFile":"/tmp/omarchy-screenlens-ipc-1000-1700000000000-1234567890ab.json"}')), {
-  voice: false, autoSubmit: null, continueFile: "", restoreFile: "/tmp/omarchy-screenlens-ipc-1000-1700000000000-1234567890ab.json"
+  voice: false, autoSubmit: null, mode: "", autoCopy: false, continueFile: "", restoreFile: "/tmp/omarchy-screenlens-ipc-1000-1700000000000-1234567890ab.json"
 })
-assert.deepEqual(plain(sandbox.parseLaunchPayload("not-json")), { voice: false, autoSubmit: null, continueFile: "", restoreFile: "" })
+assert.deepEqual(plain(sandbox.parseLaunchPayload("not-json")), { voice: false, autoSubmit: null, mode: "", autoCopy: false, continueFile: "", restoreFile: "" })
 
 // Floating mini-card position clamping
 assert.deepEqual(plain(sandbox.clampFloatingPosition(-40, -10, 380, 260, 1440, 960, 18)), { x: 18, y: 18 })
@@ -431,5 +431,15 @@ const errActions = plain(sandbox.detectScreenContext({
   windowClass: "ghostty"
 }))
 assert.equal(errActions[0].kind, "diagnose")
+
+// Launch payload mode override & Instant Text Grabber autoCopy
+const textGrabLaunch = plain(sandbox.parseLaunchPayload('{"mode":"text","autoCopy":true}'))
+assert.equal(textGrabLaunch.mode, "text")
+assert.equal(textGrabLaunch.autoCopy, true)
+assert.equal(textGrabLaunch.voice, false)
+
+const invalidModeLaunch = plain(sandbox.parseLaunchPayload('{"mode":"evil","autoCopy":"yes"}'))
+assert.equal(invalidModeLaunch.mode, "")
+assert.equal(invalidModeLaunch.autoCopy, false)
 
 console.log("test_logic.mjs: ALL PASSED")

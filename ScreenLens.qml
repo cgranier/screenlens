@@ -30,6 +30,8 @@ Item {
 
   // Interaction mode: "lasso" (freehand circle), "box" (rectangle marquee), or "text" (OCR word selection)
   property string mode: "lasso"
+  property string launchModeOverride: ""
+  property bool autoCopyOnRelease: false
   readonly property bool isRegionMode: mode === "lasso" || mode === "box"
   property var lassoPoints: []
   property var lassoPathPoints: [] // Array of Qt.point() for PathPolyline
@@ -146,6 +148,7 @@ Item {
   property string pendingAskJson: ""
   property string pendingHandoffJson: ""
   property bool extractCancelled: false
+  property bool extractCloseAfter: false
   property var pendingExtractCommand: null
 
   // User config loaded from 0600 ~/.config/omarchy/screenlens.json on open
@@ -215,6 +218,11 @@ Item {
     if (root.capturing) return
 
     root.resetSession()
+    root.launchModeOverride = launch.mode
+    if (launch.mode) {
+      root.mode = launch.mode
+    }
+    root.autoCopyOnRelease = launch.autoCopy
     root.pendingContinueFile = launch.continueFile
     root.pendingRestoreFile = launch.restoreFile
     root.voiceLaunchPending = launch.voice
@@ -278,6 +286,9 @@ Item {
     root.windowClass = ""
     root.windowTitle = ""
     root.mode = "lasso"
+    root.launchModeOverride = ""
+    root.autoCopyOnRelease = false
+    root.extractCloseAfter = false
     root.lassoPoints = []
     root.lassoPathPoints = []
     root.boxStartPoint = null
@@ -731,9 +742,11 @@ Item {
     }
   }
 
-  function extractAndCopyText() {
+  function extractAndCopyText(closeAfter) {
+    var shouldClose = closeAfter === true
     if (root.selectedText.trim().length > 0) {
-      root.copyText(root.selectedText)
+      if (shouldClose) root.copyTextAndClose(root.selectedText)
+      else root.copyText(root.selectedText)
       return
     }
     // Instant 0 ms path: reuse words already scanned by background OCR.
@@ -756,11 +769,13 @@ Item {
       }
       if (cleanInstant.length > 0) {
         root.selectedText = cleanInstant
-        root.copyText(cleanInstant)
+        if (shouldClose) root.copyTextAndClose(cleanInstant)
+        else root.copyText(cleanInstant)
         return
       }
     }
     if (!root.screenshotPath) return
+    root.extractCloseAfter = shouldClose
     root.toastMessage = strings.t("status.extractingText")
     toastTimer.stop()
     var args = ["/usr/bin/python3", root.pluginDir + "/scripts/ocr.py", root.screenshotPath, "--text-only"]
@@ -781,6 +796,15 @@ Item {
     }
   }
 
+  function notifyCopied() {
+    if (!root.omarchyPath) return
+    Quickshell.execDetached([
+      root.omarchyPath + "/bin/omarchy-notification-send",
+      "-g", "󰅎",
+      strings.t("status.copiedToClipboard")
+    ])
+  }
+
   function copyText(text) {
     var s = String(text || "")
     if (!s) return
@@ -790,7 +814,15 @@ Item {
     root.showToast(strings.t("status.copiedToClipboard"))
   }
 
-  function copySelectedImage() {
+  function copyTextAndClose(text) {
+    var s = String(text || "")
+    if (!s) return
+    Quickshell.execDetached(["wl-copy", "--", s.slice(0, 65536)])
+    root.notifyCopied()
+    root.dismiss()
+  }
+
+  function copySelectedImage(closeAfter) {
     if (!root.screenshotPath) return
     var args = ["/usr/bin/python3", root.pluginDir + "/scripts/actions.py", "copy-image", root.screenshotPath]
     var crop = root.currentImageCrop()
@@ -799,7 +831,12 @@ Item {
       args.push(crop.x + "," + crop.y + "," + crop.w + "," + crop.h)
     }
     Quickshell.execDetached(args)
-    root.showToast(strings.t("status.copiedToClipboard"))
+    if (closeAfter === true) {
+      root.notifyCopied()
+      root.dismiss()
+    } else {
+      root.showToast(strings.t("status.copiedToClipboard"))
+    }
   }
 
   function latestAssistantText() {
@@ -812,18 +849,21 @@ Item {
     return ""
   }
 
-  function copyContextOrAnswer() {
+  function copyContextOrAnswer(closeAfter) {
+    var shouldClose = closeAfter === true
     if (root.selectedText) {
-      root.copyText(root.selectedText)
+      if (shouldClose) root.copyTextAndClose(root.selectedText)
+      else root.copyText(root.selectedText)
       return
     }
     var ans = root.latestAssistantText()
     if (ans) {
-      root.copyText(ans)
+      if (shouldClose) root.copyTextAndClose(ans)
+      else root.copyText(ans)
       return
     }
     if (root.selectionRect) {
-      root.copySelectedImage()
+      root.copySelectedImage(shouldClose)
     }
   }
 
@@ -989,7 +1029,7 @@ Item {
             root.voiceAutoSubmitPending = root.voiceAutoSubmitEnabled
           }
           var defMode = String(res.config.defaultMode || "lasso")
-          if ((defMode === "lasso" || defMode === "box" || defMode === "text") && !root.selectionRect && !root.selectedText) {
+          if (!root.launchModeOverride && (defMode === "lasso" || defMode === "box" || defMode === "text") && !root.selectionRect && !root.selectedText) {
             root.mode = defMode
           }
         }
@@ -1095,11 +1135,16 @@ Item {
           if (fallback && fallback.text) extracted = String(fallback.text).trim()
         }
         if (extracted) {
+          var closeAfter = root.extractCloseAfter
+          root.extractCloseAfter = false
           root.selectedText = extracted
-          root.copyText(extracted)
+          if (closeAfter) root.copyTextAndClose(extracted)
+          else root.copyText(extracted)
         } else if (res && !res.ok && res.error) {
+          root.extractCloseAfter = false
           root.showToast(String(res.error))
         } else {
+          root.extractCloseAfter = false
           root.showToast(strings.t("status.noTextFound"))
         }
       }
@@ -1457,6 +1502,9 @@ Item {
           root.boxPreviewRect = null
           root.lassoPinMode = false
           root.probeCroppedUtility()
+        } else if (root.mode === "text" && root.autoCopyOnRelease && root.selectedText.trim().length > 0) {
+          root.copyTextAndClose(root.selectedText)
+          return
         }
         promptField.forceActiveFocus()
       }
@@ -1649,13 +1697,17 @@ Item {
           MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: if (root.localUtilityResult) root.copyText(root.localUtilityResult.copyValue)
+            onClicked: function(mouse) {
+              if (!root.localUtilityResult) return
+              if (mouse.modifiers & Qt.ShiftModifier) root.copyTextAndClose(root.localUtilityResult.copyValue)
+              else root.copyText(root.localUtilityResult.copyValue)
+            }
           }
 
           Ui.PanelToolTip {
             visible: utilHover.hovered && !!root.localUtilityResult
             text: root.localUtilityResult
-              ? (root.localUtilityResult.detail + " · " + strings.t("action.clickToCopy"))
+              ? (root.localUtilityResult.detail + " · " + strings.t("action.shiftClickCopyClose"))
               : ""
           }
         }
@@ -1675,6 +1727,15 @@ Item {
           text: strings.t("action.copyText")
           iconText: "󰆏"
           onClicked: root.copyText(root.selectedText)
+        }
+
+        Ui.Button {
+          foreground: root.fgColor
+          visible: root.selectedText.length > 0
+          text: strings.t("action.copyAndClose")
+          iconText: "󰅎"
+          tooltipText: strings.t("action.copyAndCloseTooltip")
+          onClicked: root.copyTextAndClose(root.selectedText)
         }
 
         Ui.Button {
@@ -1847,9 +1908,11 @@ Item {
             text: root.ocrLoading
               ? strings.t("hint.ocrLoading")
               : (root.mode === "text"
-                  ? (root.ocrWords.length > 0
-                      ? strings.tn("hint.ocrReady", root.ocrWords.length).arg(Commons.I18n.formatNumber(root.ocrWords.length))
-                      : strings.t("hint.ocrEmpty"))
+                  ? (root.autoCopyOnRelease
+                      ? strings.t("hint.textAutoCopy")
+                      : (root.ocrWords.length > 0
+                          ? strings.tn("hint.ocrReady", root.ocrWords.length).arg(Commons.I18n.formatNumber(root.ocrWords.length))
+                          : strings.t("hint.ocrEmpty")))
                   : (root.selectionRects.length > 0
                       ? strings.t("hint.lassoLocked")
                       : (root.mode === "box" ? strings.t("hint.box") : strings.t("hint.lasso"))))
@@ -2062,6 +2125,16 @@ Item {
                 iconText: "󰆏"
                 fontSize: Style.font.bodySmall
                 onClicked: root.copyText(root.latestAssistantText())
+              }
+
+              Ui.Button {
+                foreground: root.fgColor
+                visible: root.latestAssistantText().length > 0
+                text: strings.t("action.copyAndClose")
+                iconText: "󰅎"
+                fontSize: Style.font.bodySmall
+                tooltipText: strings.t("action.copyAndCloseTooltip")
+                onClicked: root.copyTextAndClose(root.latestAssistantText())
               }
 
               Ui.Button {
@@ -2756,8 +2829,12 @@ Item {
                     && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
                   root.handoffToAgent()
                   event.accepted = true
+                } else if ((event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)
+                    && event.key === Qt.Key_C && !promptField.selectedText) {
+                  root.copyContextOrAnswer(true)
+                  event.accepted = true
                 } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_C && !promptField.selectedText) {
-                  root.copyContextOrAnswer()
+                  root.copyContextOrAnswer(false)
                   event.accepted = true
                 } else if (event.modifiers & Qt.AltModifier) {
                   if (event.key === Qt.Key_1) { root.runQuickChipAt(0); event.accepted = true }
