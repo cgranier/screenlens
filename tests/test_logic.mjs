@@ -482,4 +482,19 @@ assert.equal(scrubbed.includes("sk-proj-"), false)
 assert.equal(scrubbed.includes("myRealProdPass99"), false)
 assert.equal(scrubbed.includes("[REDACTED]"), true)
 
+// Quoted shell commands & OCR-hyphen-split tokens must be caught & fully covered end-to-end
+const quotedChat = plain(sandbox.detectSecrets([], [], 'echo "OPENAI_API_KEY=sk-proj-demoFakeKey12345678901234"'))
+assert.equal(quotedChat.count, 1)
+assert.equal(quotedChat.matches[0], "sk-proj-demoFakeKey12345678901234")
+
+const splitOcr = plain(sandbox.detectSecrets([
+  { text: 'echo', x: 10, y: 20, w: 36, h: 16, block: 1, par: 1, line: 1 },
+  { text: '"OPENAI_API_KEY=sk-proj-', x: 54, y: 20, w: 192, h: 16, block: 1, par: 1, line: 1 },
+  { text: 'demoFakeKey12345678901234"', x: 250, y: 20, w: 208, h: 16, block: 1, par: 1, line: 1 }
+], [], ""))
+assert.equal(splitOcr.count, 1)
+assert.equal(splitOcr.logicalRects.length, 1)
+assert.equal(splitOcr.logicalRects[0].x <= 54, true, "redaction bar must start on first part")
+assert.equal(splitOcr.logicalRects[0].x + splitOcr.logicalRects[0].w >= 458, true, "redaction bar must span full split secret end-to-end")
+
 console.log("test_logic.mjs: ALL PASSED")
