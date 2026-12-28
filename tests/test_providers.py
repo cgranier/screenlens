@@ -64,9 +64,20 @@ class ProviderToolsTests(unittest.TestCase):
         bad_test = providers_mod.test_provider(
             "ollama",
             {"providers": {"ollama": {"host": "http://evil.example.com:11434"}}},
+            env={},
         )
         self.assertFalse(bad_test["ok"])
         self.assertIn("localhost", bad_test["error"])
+
+        # OLLAMA_HOST env var (including bare host:port form) must be honored
+        with mock.patch.object(
+            providers_mod,
+            "fetch_json",
+            return_value={"models": [{"name": "llama3.2-vision"}]},
+        ) as m_fetch:
+            env_res = providers_mod.test_provider("ollama", {}, env={"OLLAMA_HOST": "127.0.0.1:11435"})
+            self.assertTrue(env_res["ok"])
+            m_fetch.assert_called_with("http://127.0.0.1:11435/api/tags")
 
     def test_provider_connection_test(self):
         missing = providers_mod.test_provider("openai", {"providers": {"openai": {"apiKey": ""}}}, env={})

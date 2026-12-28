@@ -363,6 +363,7 @@ Column {
           anchors.rightMargin: Style.space(10)
           anchors.verticalCenter: parent.verticalCenter
           foreground: tab.panel.fgColor
+          accent: tab.panel.controlAccent
           text: tab.strings.t("settings.save")
           fontSize: Style.font.bodySmall
           bordered: true

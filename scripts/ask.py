@@ -51,12 +51,44 @@ def load_config(path: str = CONFIG_PATH) -> dict:
 
 
 def validate_ollama_host(host: str) -> str:
-    parsed = urllib.parse.urlparse(host.strip())
-    if parsed.scheme not in ("http", "https"):
+    raw = str(host or "").strip()
+    if not raw:
+        raise ValueError("ollamaHost is empty")
+    # Official Ollama docs commonly set OLLAMA_HOST=127.0.0.1:11434 (no scheme).
+    if "://" not in raw:
+        raw = "http://" + raw
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("ollamaHost must use http or https")
     if parsed.scheme == "http" and parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
         raise ValueError("http ollamaHost is restricted to localhost; use https for remote hosts")
-    return host.rstrip("/")
+    return raw.rstrip("/")
+
+
+def format_http_error(exc: urllib.error.HTTPError) -> str:
+    """Extract a concise, human-readable error message from provider JSON error bodies."""
+    detail = ""
+    try:
+        raw = exc.read(2048).decode("utf-8", "replace").strip()
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
+                    parsed = parsed[0]
+                if isinstance(parsed, dict):
+                    err = parsed.get("error")
+                    if isinstance(err, dict):
+                        detail = str(err.get("message") or err.get("status") or "").strip()
+                    elif isinstance(err, str):
+                        detail = err.strip()
+                    elif isinstance(parsed.get("message"), str):
+                        detail = parsed["message"].strip()
+            except json.JSONDecodeError:
+                detail = " ".join(raw.split())
+    except Exception:
+        pass
+    detail = " ".join(detail.split())[:220]
+    return f"HTTP {exc.code}: {detail}" if detail else f"HTTP {exc.code}"
 
 
 def resolve_provider(config: dict, env: dict | None = None, task: str = "") -> dict:
@@ -253,6 +285,29 @@ def _collect_images(image_b64: str, mime: str, extra_images: list[tuple[str, str
     return imgs
 
 
+def _normalized_history(history: list[dict]) -> list[tuple[str, str]]:
+    """Return clean alternating (role, text) pairs starting with a user turn."""
+    cleaned: list[tuple[str, str]] = []
+    for turn in (history or [])[-MAX_HISTORY_TURNS:]:
+        if not isinstance(turn, dict):
+            continue
+        role = "assistant" if turn.get("role") == "assistant" else "user"
+        text = str(turn.get("text") or "").strip()
+        if not text:
+            continue
+        if cleaned and cleaned[-1][0] == role:
+            cleaned[-1] = (role, cleaned[-1][1] + "\n\n" + text)
+        else:
+            cleaned.append((role, text))
+    # Anthropic & Gemini require conversations to begin with a user turn.
+    if cleaned and cleaned[0][0] == "assistant":
+        cleaned.insert(0, ("user", "[Prior screen context]"))
+    # Ensure the history ends with assistant (or merge trailing user turn safely).
+    if cleaned and cleaned[-1][0] == "user":
+        cleaned.append(("assistant", "(continued)"))
+    return cleaned
+
+
 def build_gemini_payload(
     user_text: str,
     image_b64: str,
@@ -272,19 +327,14 @@ def build_gemini_payload(
         return out
 
     contents = []
-    for idx, turn in enumerate(history[-MAX_HISTORY_TURNS:]):
-        role = "model" if turn.get("role") == "assistant" else "user"
-        text = str(turn.get("text") or "").strip()
-        if not text:
-            continue
-        parts = [{"text": text}]
-        if idx == 0 and role == "user" and images:
-            parts = _image_parts() + parts
-        contents.append({"role": role, "parts": parts})
+    for role, text in _normalized_history(history):
+        g_role = "model" if role == "assistant" else "user"
+        contents.append({"role": g_role, "parts": [{"text": text}]})
 
-    current_parts = [{"text": user_text}]
-    if not contents and images:
-        current_parts = _image_parts() + current_parts
+    # Always attach the active live screenshot / crop(s) to the current user turn
+    # so follow-up crops, "Continue on live screen", and long histories never lose
+    # or misassociate the image.
+    current_parts = _image_parts() + [{"text": user_text}] if images else [{"text": user_text}]
     contents.append({"role": "user", "parts": current_parts})
 
     payload: dict = {
@@ -334,17 +384,10 @@ def build_anthropic_payload(
         return blocks
 
     messages = []
-    for idx, turn in enumerate(history[-MAX_HISTORY_TURNS:]):
-        role = "assistant" if turn.get("role") == "assistant" else "user"
-        text = str(turn.get("text") or "").strip()
-        if not text:
-            continue
-        if idx == 0 and role == "user" and images:
-            messages.append({"role": "user", "content": _image_blocks() + [{"type": "text", "text": text}]})
-        else:
-            messages.append({"role": role, "content": text})
+    for role, text in _normalized_history(history):
+        messages.append({"role": role, "content": text})
 
-    if not messages and images:
+    if images:
         messages.append({"role": "user", "content": _image_blocks() + [{"type": "text", "text": user_text}]})
     else:
         messages.append({"role": "user", "content": user_text})
@@ -394,24 +437,15 @@ def build_openai_payload(
         return items
 
     messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
-    user_seen = False
-    for turn in history[-MAX_HISTORY_TURNS:]:
-        role = "assistant" if turn.get("role") == "assistant" else "user"
-        text = str(turn.get("text") or "").strip()
-        if not text:
-            continue
-        if not user_seen and role == "user" and images:
-            user_seen = True
-            messages.append({"role": "user", "content": _image_items(text)})
-        else:
-            messages.append({"role": role, "content": text})
+    for role, text in _normalized_history(history):
+        messages.append({"role": role, "content": text})
 
-    if not user_seen and images:
+    if images:
         messages.append({"role": "user", "content": _image_items(user_text)})
     else:
         messages.append({"role": "user", "content": user_text})
 
-    return {"model": model, "stream": True, "max_tokens": 2048, "messages": messages}
+    return {"model": model, "stream": True, "max_completion_tokens": 2048, "messages": messages}
 
 
 def parse_openai_sse_line(line: str) -> str:
@@ -450,20 +484,11 @@ def build_openai_responses_payload(
         return parts
 
     items: list[dict] = []
-    user_seen = False
-    for turn in history[-MAX_HISTORY_TURNS:]:
-        role = "assistant" if turn.get("role") == "assistant" else "user"
-        text = str(turn.get("text") or "").strip()
-        if not text:
-            continue
-        if not user_seen and role == "user" and images:
-            user_seen = True
-            items.append({"role": "user", "content": _resp_items(text)})
-        else:
-            content_type = "output_text" if role == "assistant" else "input_text"
-            items.append({"role": role, "content": [{"type": content_type, "text": text}]})
+    for role, text in _normalized_history(history):
+        content_type = "output_text" if role == "assistant" else "input_text"
+        items.append({"role": role, "content": [{"type": content_type, "text": text}]})
 
-    if not user_seen and images:
+    if images:
         items.append({"role": "user", "content": _resp_items(user_text)})
     else:
         items.append({"role": "user", "content": [{"type": "input_text", "text": user_text}]})
@@ -502,20 +527,11 @@ def build_ollama_payload(
 ) -> dict:
     img_list = [b64 for b64, _ in _collect_images(image_b64, "", extra_images)]
     messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
-    user_seen = False
-    for turn in history[-MAX_HISTORY_TURNS:]:
-        role = "assistant" if turn.get("role") == "assistant" else "user"
-        text = str(turn.get("text") or "").strip()
-        if not text:
-            continue
-        msg: dict = {"role": role, "content": text}
-        if not user_seen and role == "user" and img_list:
-            user_seen = True
-            msg["images"] = img_list
-        messages.append(msg)
+    for role, text in _normalized_history(history):
+        messages.append({"role": role, "content": text})
 
     cur: dict = {"role": "user", "content": user_text}
-    if not user_seen and img_list:
+    if img_list:
         cur["images"] = img_list
     messages.append(cur)
     return {"model": model, "stream": True, "messages": messages}
@@ -834,10 +850,16 @@ def run_agent_fallback(
     lines.append(f"User: {user_text}")
     full_prompt = "\n\n".join(lines)
 
+    # Guard against legacy configs that saved Claude's "haiku" default when
+    # cli is "default" and the user's Omarchy default agent is non-Claude.
+    effective_model = model
+    if agent != "claude" and (not cli or cli == "default") and str(model or "").strip().lower() == "haiku":
+        effective_model = ""
+
     cmd = build_agent_cli_command(
         agent,
         full_prompt,
-        model=model,
+        model=effective_model,
         image_path=saved_image_path,
         web_search=web_search,
         extra_image_paths=extra_image_paths,
@@ -854,7 +876,7 @@ def run_agent_fallback(
         )
         return
 
-    clean_model = "" if (not model or model == "default") else model.strip()
+    clean_model = "" if (not effective_model or effective_model == "default") else effective_model.strip()
     display_model = (clean_model or "haiku") if agent == "claude" else (clean_model or agent)
     emit(
         {
@@ -1099,8 +1121,7 @@ def main() -> int:
 
         raise RuntimeError(f"Unsupported provider: {provider}")
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:400]
-        emit({"type": "error", "message": f"HTTP {exc.code}: {detail}"})
+        emit({"type": "error", "message": format_http_error(exc)})
         return 1
     except Exception as exc:
         emit({"type": "error", "message": str(exc)})

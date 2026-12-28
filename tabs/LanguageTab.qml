@@ -206,6 +206,7 @@ Column {
           Ui.Button {
             id: ocrInstallBtn
             foreground: tab.panel.fgColor
+            accent: tab.panel.controlAccent
             anchors.verticalCenter: parent.verticalCenter
             text: tab.panel.installingOcrPack ? tab.strings.t("settings.installing") : tab.strings.t("settings.installPack")
             iconText: "󰇚"

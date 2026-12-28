@@ -57,6 +57,7 @@ Column {
           Ui.Button {
             id: applyKbBtn
             foreground: tab.panel.fgColor
+            accent: tab.panel.controlAccent
             anchors.verticalCenter: parent.verticalCenter
             text: tab.strings.t("settings.apply")
             fontSize: Style.font.bodySmall
@@ -110,6 +111,7 @@ Column {
             Ui.Button {
               id: applyVoiceKbBtn
               foreground: tab.panel.fgColor
+              accent: tab.panel.controlAccent
               anchors.verticalCenter: parent.verticalCenter
               text: tab.strings.t("settings.apply")
               fontSize: Style.font.bodySmall

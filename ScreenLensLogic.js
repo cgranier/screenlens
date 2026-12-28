@@ -827,18 +827,44 @@ function formatSelectedWords(words, indices) {
   return { indices: indices, text: text, bounds: bounds }
 }
 
+// Darkens bright/pastel accents when rendered as text/selected fills on a
+// Light theme surface so foreground contrast stays crisp without losing hue.
+function accentForTheme(themeMode, accentColor) {
+  var s = String(accentColor || "#7aa2f7").trim()
+  if (String(themeMode || "system").toLowerCase() !== "light") return s
+  var m = s.match(/^#([0-9a-fA-F]{6})/)
+  if (!m) return s
+  var hex = m[1]
+  var r = parseInt(hex.slice(0, 2), 16)
+  var g = parseInt(hex.slice(2, 4), 16)
+  var b = parseInt(hex.slice(4, 6), 16)
+  var lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+  if (lum <= 0.32) return "#" + hex.toLowerCase()
+  // Scale channels down smoothly until relative luminance sits around ~0.26
+  // (gives >= 5.2:1 contrast on #f5f6fa while preserving the accent hue).
+  var factor = Math.max(0.28, Math.min(0.75, 0.26 / lum))
+  function h2(v) {
+    var clamped = Math.max(0, Math.min(255, Math.round(v)))
+    var out = clamped.toString(16)
+    return out.length < 2 ? ("0" + out) : out
+  }
+  return "#" + h2(r * factor) + h2(g * factor) + h2(b * factor)
+}
+
 // Resolves the active surface palette for "system" | "dark" | "light" theme
 // overrides while always preserving the live Omarchy accent and urgent colors.
 function resolveThemePalette(themeMode, systemPalette) {
   var sys = systemPalette || ({})
   var mode = String(themeMode || "system").toLowerCase()
+  var baseAccent = sys.accent || "#7aa2f7"
   if (mode === "dark") {
     return {
       background: "#181a22",
       text: "#e6e9f2",
       border: "#353b4d",
       scrim: "#7a000000",
-      accent: sys.accent || "#7aa2f7",
+      accent: baseAccent,
+      controlAccent: baseAccent,
       urgent: sys.urgent || "#f7768e"
     }
   }
@@ -848,7 +874,8 @@ function resolveThemePalette(themeMode, systemPalette) {
       text: "#1b1f2a",
       border: "#c7cddb",
       scrim: "#520f1420",
-      accent: sys.accent || "#7aa2f7",
+      accent: baseAccent,
+      controlAccent: accentForTheme("light", baseAccent),
       urgent: sys.urgent || "#d6455d"
     }
   }
@@ -857,7 +884,8 @@ function resolveThemePalette(themeMode, systemPalette) {
     text: sys.text || "#cacccc",
     border: sys.border || "#cacccc",
     scrim: sys.scrim || "#70101315",
-    accent: sys.accent || "#7aa2f7",
+    accent: baseAccent,
+    controlAccent: baseAccent,
     urgent: sys.urgent || "#a55555"
   }
 }
@@ -1073,6 +1101,10 @@ var DEFAULT_QUICK_CHIPS = [
 function resolveQuickChips(userConfig, fallbackLabels) {
   var fb = fallbackLabels || ({})
   var configured = (userConfig && Array.isArray(userConfig.quickChips)) ? userConfig.quickChips : []
+  var defaultEnglishById = {}
+  for (var d = 0; d < DEFAULT_QUICK_CHIPS.length; d++) {
+    defaultEnglishById[DEFAULT_QUICK_CHIPS[d].id] = DEFAULT_QUICK_CHIPS[d].label
+  }
   var out = []
   for (var i = 0; i < 4; i++) {
     var def = DEFAULT_QUICK_CHIPS[i]
@@ -1090,19 +1122,26 @@ function resolveQuickChips(userConfig, fallbackLabels) {
       })
       continue
     }
+    var cid = String(raw.id || ("chip-" + (i + 1)))
     var action = (raw.action === "extract_text") ? "extract_text" : "prompt"
     var task = String(raw.task || "auto")
     if (task !== "auto" && task !== "general" && task !== "vision" && task !== "text" && task !== "translate") {
       task = "auto"
     }
-    var label = String(raw.label || "").replace(/\s+/g, " ").trim().slice(0, 28) || defLabel
+    var rawLabel = String(raw.label || "").replace(/\s+/g, " ").trim().slice(0, 28)
+    // If the saved chip still carries an unmodified built-in English label,
+    // display the active locale's translation instead of pinning it to English.
+    var label = rawLabel || defLabel
+    if (fb[cid] && defaultEnglishById[cid] && rawLabel === defaultEnglishById[cid]) {
+      label = fb[cid]
+    }
     var icon = String(raw.icon || "").trim().slice(0, 4) || def.icon
     var prompt = String(raw.prompt || "").trim().slice(0, 1200)
     if (action === "prompt" && !prompt) {
       prompt = def.prompt || "Explain what is shown here clearly and concisely."
     }
     out.push({
-      id: String(raw.id || ("chip-" + (i + 1))),
+      id: cid,
       label: label,
       icon: icon,
       action: action,
@@ -2000,31 +2039,23 @@ function _isSecretPlaceholder(val) {
   return false
 }
 
-function _matchSecretToken(rawToken) {
-  var tok = String(rawToken || "").trim().replace(/^["'`(\[<,;]+|["'`)\]>.,;:]+$/g, "")
-  if (tok.length < 12) return null
-  if (/^sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{18,}$/.test(tok)) return { category: "API Key", value: tok }
-  if (/^rk_(?:live|test)_[A-Za-z0-9]{16,}$/.test(tok)) return { category: "API Key", value: tok }
-  if (/^sk_(?:live|test)_[A-Za-z0-9]{16,}$/.test(tok)) return { category: "API Key", value: tok }
-  if (/^AIza[0-9A-Za-z_-]{30,}$/.test(tok)) return { category: "API Key", value: tok }
-  if (/^(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}$/.test(tok)) return { category: "GitHub Token", value: tok }
-  if (/^github_pat_[A-Za-z0-9_]{20,}$/.test(tok)) return { category: "GitHub Token", value: tok }
-  if (/^AKIA[0-9A-Z]{16}$/.test(tok)) return { category: "AWS Key", value: tok }
-  if (/^xox[baprs]-[0-9A-Za-z-]{10,}$/.test(tok)) return { category: "Slack Token", value: tok }
-  if (/^(?:hf|npm)_[A-Za-z0-9]{20,}$/.test(tok)) return { category: "Access Token", value: tok }
-  if (/^pypi-[A-Za-z0-9_-]{20,}$/.test(tok)) return { category: "Access Token", value: tok }
-  if (/^eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/.test(tok)) return { category: "JWT Token", value: tok }
-  return null
-}
-
 var _ENV_SECRET_KEY_RE = /^(?:[A-Z0-9_]*_)?(?:API_?KEY|SECRET(?:_?KEY)?|ACCESS_?TOKEN|AUTH_?TOKEN|PRIVATE_?KEY|PASSWORD|PASSWD|CLIENT_?SECRET|DB_?PASS(?:WORD)?|SIGNING_?SECRET|BEARER_?TOKEN)$/i
+var _PEM_BEGIN_RE = /[-]*BEGIN\s+(?:RSA|OPENSSH|EC|DSA|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY[-]*/i
+var _PEM_END_RE = /[-]*END\s+(?:RSA|OPENSSH|EC|DSA|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY[-]*/i
 
-function _matchEnvAssignment(wordText) {
-  var m = String(wordText || "").match(/^([A-Za-z_][A-Za-z0-9_]{2,48})\s*[:=]\s*["']?([^\s"']{6,})["']?$/)
-  if (!m) return null
-  if (!_ENV_SECRET_KEY_RE.test(m[1])) return null
-  if (_isSecretPlaceholder(m[2])) return null
-  return { category: ".env Secret", value: m[2] }
+function _isPemBodyLine(text) {
+  var t = String(text || "").trim()
+  if (!t) return false
+  if (/^(?:Proc-Type|DEK-Info|Comment|Version)\s*:/i.test(t)) return true
+  // Real PEM base64 body lines are single continuous tokens (at most 2 parts
+  // if OCR inserted a stray gap), never multi-word prose or spaced card digits.
+  var tokens = t.split(/\s+/)
+  if (tokens.length > 2) return false
+  var compact = tokens.join("")
+  if (compact.length < 8) return false
+  if (!/[A-Za-z]/.test(compact)) return false
+  if (compact.length < 16 && compact.indexOf("=") === -1) return false
+  return /^[A-Za-z0-9+/=]+$/.test(compact)
 }
 
 function _unionWordRect(wordList, pad) {
@@ -2155,13 +2186,23 @@ function detectSecrets(words, selectionRects, selectedText) {
   var matches = []
   var typeSet = {}
   var matchSet = {}
+  var textOnlyHits = 0
 
-  function record(category, value, box) {
-    if (category) typeSet[category] = true
+  function addMatchToken(value) {
     var cleanVal = String(value || "").trim()
     if (cleanVal && !matchSet[cleanVal]) {
       matchSet[cleanVal] = true
       matches.push(cleanVal)
+      return true
+    }
+    return false
+  }
+
+  function record(category, value, box, extraTokens) {
+    if (category) typeSet[category] = true
+    var isNewToken = addMatchToken(value)
+    if (Array.isArray(extraTokens)) {
+      for (var et = 0; et < extraTokens.length; et++) addMatchToken(extraTokens[et])
     }
     if (box && box.w > 0 && box.h > 0) {
       // Merge overlapping boxes covering the same secret span (e.g. API Key + .env Secret)
@@ -2179,6 +2220,8 @@ function detectSecrets(words, selectionRects, selectedText) {
         }
       }
       rects.push({ x: box.x, y: box.y, w: box.w, h: box.h, category: category })
+    } else if (isNewToken) {
+      textOnlyHits++
     }
   }
 
@@ -2195,9 +2238,13 @@ function detectSecrets(words, selectionRects, selectedText) {
     var lineMap = {}
     for (var j = 0; j < scoped.length; j++) {
       var wd = scoped[j]
-      var key = (wd.block !== undefined && wd.line !== undefined)
-        ? (wd.block + ":" + wd.par + ":" + wd.line)
-        : ("y" + Math.round((wd.y + wd.h / 2) / Math.max(8, wd.h || 12)))
+      // Prefer mapWordsToOverlay's lineKey, then raw Tesseract block/par/line,
+      // and only fall back to y-bucketing if neither is available.
+      var key = wd.lineKey
+        ? String(wd.lineKey)
+        : ((wd.block !== undefined && wd.line !== undefined)
+            ? (wd.block + ":" + wd.par + ":" + wd.line)
+            : ("y" + Math.round((wd.y + wd.h / 2) / Math.max(8, wd.h || 12))))
       if (!lineMap[key]) {
         lineMap[key] = []
         lines.push(lineMap[key])
@@ -2205,15 +2252,82 @@ function detectSecrets(words, selectionRects, selectedText) {
       lineMap[key].push(wd)
     }
 
+    // Build and sort lines top-to-bottom so multi-line PEM private keys can be
+    // tracked from BEGIN header through base64 body lines to END footer.
+    var builtLines = []
     for (var li = 0; li < lines.length; li++) {
       var built = _buildOcrLineWithSpans(lines[li])
       if (!built.text) continue
-      var lineHits = _scanLineForSecrets(built.text)
+      var box = _unionWordRect(lines[li], 0)
+      if (!box) continue
+      builtLines.push({
+        text: built.text,
+        spans: built.spans,
+        words: lines[li],
+        x: box.x,
+        x2: box.x + box.w,
+        y: box.y,
+        y2: box.y + box.h,
+        h: Math.max(8, box.h)
+      })
+    }
+    builtLines.sort(function(a, b) {
+      if (a.y !== b.y) return a.y - b.y
+      return a.x - b.x
+    })
+
+    var pemActive = null
+    function flushPem() {
+      if (!pemActive) return
+      record("Private Key", pemActive.header, _unionWordRect(pemActive.words, 4), pemActive.tokens)
+      pemActive = null
+    }
+
+    for (var bi = 0; bi < builtLines.length; bi++) {
+      var bl = builtLines[bi]
+
+      if (pemActive) {
+        var vGap = bl.y - pemActive.lastY2
+        var horizClose = !(bl.x > pemActive.x2 + 120 || bl.x2 < pemActive.x - 120)
+        if (vGap >= -pemActive.lineH && vGap <= Math.max(48, pemActive.lineH * 3.5) && horizClose) {
+          if (_PEM_END_RE.test(bl.text)) {
+            for (var ew = 0; ew < bl.words.length; ew++) pemActive.words.push(bl.words[ew])
+            pemActive.tokens.push(bl.text)
+            flushPem()
+            continue
+          }
+          if (_isPemBodyLine(bl.text)) {
+            for (var bw = 0; bw < bl.words.length; bw++) pemActive.words.push(bl.words[bw])
+            pemActive.tokens.push(bl.text)
+            pemActive.lastY2 = Math.max(pemActive.lastY2, bl.y2)
+            pemActive.x = Math.min(pemActive.x, bl.x)
+            pemActive.x2 = Math.max(pemActive.x2, bl.x2)
+            continue
+          }
+        }
+        flushPem()
+      }
+
+      var pemBeginMatch = bl.text.match(_PEM_BEGIN_RE)
+      if (pemBeginMatch) {
+        pemActive = {
+          header: pemBeginMatch[0],
+          words: bl.words.slice(),
+          tokens: [bl.text],
+          x: bl.x,
+          x2: bl.x2,
+          lastY2: bl.y2,
+          lineH: bl.h
+        }
+        continue
+      }
+
+      var lineHits = _scanLineForSecrets(bl.text)
       for (var hi = 0; hi < lineHits.length; hi++) {
         var hit = lineHits[hi]
         var coveredWords = []
-        for (var si = 0; si < built.spans.length; si++) {
-          var sp = built.spans[si]
+        for (var si = 0; si < bl.spans.length; si++) {
+          var sp = bl.spans[si]
           if (sp.end > hit.start && sp.start < hit.end) {
             coveredWords.push(sp.word)
           }
@@ -2221,22 +2335,54 @@ function detectSecrets(words, selectionRects, selectedText) {
         record(hit.category, hit.value, _unionWordRect(coveredWords, 4))
       }
     }
+    flushPem()
   }
 
-  // 2. Also scan explicit selectedText line-by-line so text selections are always caught
+  // 2. Also scan explicit selectedText line-by-line (with multi-line PEM block support)
   var sel = String(selectedText || "").trim()
   if (sel) {
     var selLines = sel.split(/\r?\n/)
+    var inSelPem = false
+    var selPemTokens = []
+    var selPemHeader = ""
+    function flushSelPem() {
+      if (!inSelPem) return
+      record("Private Key", selPemHeader, null, selPemTokens)
+      inSelPem = false
+      selPemTokens = []
+      selPemHeader = ""
+    }
     for (var sl = 0; sl < selLines.length; sl++) {
-      var selHits = _scanLineForSecrets(selLines[sl])
+      var slText = selLines[sl]
+      if (inSelPem) {
+        if (_PEM_END_RE.test(slText)) {
+          selPemTokens.push(slText.trim())
+          flushSelPem()
+          continue
+        }
+        if (_isPemBodyLine(slText)) {
+          selPemTokens.push(slText.trim())
+          continue
+        }
+        flushSelPem()
+      }
+      var selPemM = slText.match(_PEM_BEGIN_RE)
+      if (selPemM) {
+        inSelPem = true
+        selPemHeader = selPemM[0]
+        selPemTokens = [slText.trim()]
+        continue
+      }
+      var selHits = _scanLineForSecrets(slText)
       for (var sh = 0; sh < selHits.length; sh++) {
         record(selHits[sh].category, selHits[sh].value, null)
       }
     }
+    flushSelPem()
   }
 
   var types = Object.keys(typeSet)
-  var count = Math.max(rects.length, matches.length)
+  var count = rects.length + textOnlyHits
   if (count === 0) return empty
   return {
     count: count,

@@ -109,6 +109,24 @@ def read_payload(path: str, b64_value: str = "") -> dict:
         return json.load(f)
 
 
+def _capture_path_valid(path: str) -> bool:
+    p = str(path or "").strip()
+    uid = os.getuid()
+    return bool(re.match(rf"^/tmp/omarchy-screenlens-(?:[a-z]+-)?{uid}-[0-9]+(?:-[0-9A-Za-z_-]+)?\.png$", p))
+
+
+def cleanup_capture(path: str) -> int:
+    """Safely delete an ephemeral /tmp ScreenLens capture owned by the current user."""
+    if not _capture_path_valid(path):
+        return 1
+    try:
+        if os.path.isfile(path):
+            os.unlink(path)
+    except OSError:
+        return 1
+    return 0
+
+
 def copy_text_from_file(path: str) -> int:
     if path == "-":
         payload = read_payload("-")
@@ -116,27 +134,43 @@ def copy_text_from_file(path: str) -> int:
     else:
         with open(path, "rb") as f:
             data = f.read(65536)
-    proc = subprocess.run(["wl-copy"], input=data, timeout=5)
+    proc = subprocess.run(
+        ["wl-copy"],
+        input=data,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=5,
+    )
     return proc.returncode
 
 
-def copy_image(image_path: str, crop_spec: str) -> int:
+def copy_image(image_path: str, crop_spec: str, delete_after: bool = False) -> int:
     if not os.path.isfile(image_path):
         return 1
-    if crop_spec:
-        parts = [int(p.strip()) for p in crop_spec.split(",")]
-        if len(parts) != 4 or parts[2] <= 0 or parts[3] <= 0:
-            return 1
-        geom = f"{parts[2]}x{parts[3]}+{parts[0]}+{parts[1]}"
-        proc = subprocess.run(["magick", image_path, "-crop", geom, "+repage", "png:-"], capture_output=True, timeout=15)
-        if proc.returncode != 0:
-            return proc.returncode
-        data = proc.stdout
-    else:
-        with open(image_path, "rb") as f:
-            data = f.read()
-    cp = subprocess.run(["wl-copy", "--type", "image/png"], input=data, timeout=5)
-    return cp.returncode
+    try:
+        if crop_spec:
+            parts = [int(p.strip()) for p in crop_spec.split(",")]
+            if len(parts) != 4 or parts[2] <= 0 or parts[3] <= 0:
+                return 1
+            geom = f"{parts[2]}x{parts[3]}+{parts[0]}+{parts[1]}"
+            proc = subprocess.run(["magick", image_path, "-crop", geom, "+repage", "png:-"], capture_output=True, timeout=15)
+            if proc.returncode != 0:
+                return proc.returncode
+            data = proc.stdout
+        else:
+            with open(image_path, "rb") as f:
+                data = f.read()
+        cp = subprocess.run(
+            ["wl-copy", "--type", "image/png"],
+            input=data,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        return cp.returncode
+    finally:
+        if delete_after:
+            cleanup_capture(image_path)
 
 
 def build_single_line_handoff_prompt(context_path: str, crop_path: str, image_path: str, draft_prompt: str) -> str:
@@ -318,13 +352,35 @@ def handoff_direct(args: argparse.Namespace, dry_run: bool = False) -> dict | in
         except json.JSONDecodeError:
             messages = []
 
+    redact_rects: list[dict] = []
+    raw_redact_json = getattr(args, "redact_rects_json", "") or ""
+    if raw_redact_json:
+        try:
+            parsed_rects = json.loads(raw_redact_json)
+            if isinstance(parsed_rects, list):
+                redact_rects = parsed_rects
+        except json.JSONDecodeError:
+            redact_rects = []
+
+    effective_image = args.image
+    created_redacted = False
+    if effective_image and os.path.isfile(effective_image) and redact_rects:
+        scripts_dir = os.path.dirname(os.path.abspath(__file__))
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from ask import apply_redactions
+
+        effective_image, created_redacted = apply_redactions(effective_image, redact_rects)
+        if created_redacted and not dry_run and args.image != effective_image:
+            cleanup_capture(args.image)
+
     crop_path = ""
-    if args.image and os.path.isfile(args.image) and crop is not None:
+    if effective_image and os.path.isfile(effective_image) and crop is not None:
         candidate = f"/tmp/omarchy-screenlens-handoff-{os.getuid()}-{int(time.time() * 1000)}.png"
         fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         os.close(fd)
         res = subprocess.run(
-            ["magick", args.image, "-crop", f"{crop['w']}x{crop['h']}+{crop['x']}+{crop['y']}", "+repage", candidate],
+            ["magick", effective_image, "-crop", f"{crop['w']}x{crop['h']}+{crop['x']}+{crop['y']}", "+repage", candidate],
             capture_output=True,
             timeout=15,
         )
@@ -334,7 +390,7 @@ def handoff_direct(args: argparse.Namespace, dry_run: bool = False) -> dict | in
     md = build_context_markdown(
         window_class=args.window_class,
         window_title=args.window_title,
-        image_path=args.image,
+        image_path=effective_image,
         crop=crop,
         selected_text=args.selected_text,
         messages=messages,
@@ -346,7 +402,7 @@ def handoff_direct(args: argparse.Namespace, dry_run: bool = False) -> dict | in
     with os.fdopen(fd, "w", encoding="utf-8") as ctx_file:
         ctx_file.write(md + "\n")
 
-    single_line_prompt = build_single_line_handoff_prompt(context_path, crop_path, args.image, args.draft)
+    single_line_prompt = build_single_line_handoff_prompt(context_path, crop_path, effective_image, args.draft)
     handoff_agent = resolve_handoff_agent()
     launch_cmd = build_handoff_launch_cmd(single_line_prompt, agent_override=handoff_agent)
     if dry_run:
@@ -354,6 +410,7 @@ def handoff_direct(args: argparse.Namespace, dry_run: bool = False) -> dict | in
             "ok": True,
             "prompt": single_line_prompt,
             "contextPath": context_path,
+            "imagePath": effective_image,
             "cropPath": crop_path,
             "handoffAgent": handoff_agent,
             "launchCmd": launch_cmd,
@@ -376,6 +433,10 @@ def main() -> int:
     p_img = sub.add_parser("copy-image")
     p_img.add_argument("image")
     p_img.add_argument("--crop", default="")
+    p_img.add_argument("--delete-after", action="store_true")
+
+    p_clean = sub.add_parser("cleanup-capture")
+    p_clean.add_argument("path")
 
     p_url = sub.add_parser("open-url")
     p_url.add_argument("url")
@@ -390,6 +451,7 @@ def main() -> int:
     p_direct = sub.add_parser("handoff-direct")
     p_direct.add_argument("--image", default="")
     p_direct.add_argument("--crop", default="")
+    p_direct.add_argument("--redact-rects-json", default="[]")
     p_direct.add_argument("--window-class", default="")
     p_direct.add_argument("--window-title", default="")
     p_direct.add_argument("--selected-text", default="")
@@ -407,7 +469,9 @@ def main() -> int:
     if args.cmd == "copy-text":
         return copy_text_from_file(args.file)
     if args.cmd == "copy-image":
-        return copy_image(args.image, args.crop)
+        return copy_image(args.image, args.crop, delete_after=args.delete_after)
+    if args.cmd == "cleanup-capture":
+        return cleanup_capture(args.path)
     if args.cmd == "open-url":
         try:
             return open_safe_url(args.url)

@@ -15,6 +15,9 @@
     "other": "%1 words detected"
   },
   "hint.ocrEmpty": "No selectable text detected",
+  "hint.keyMode": "Mode",
+  "hint.keyVoice": "Voice",
+  "hint.keyClose": "Close",
   "context.fullScreen": "Full screen",
   "context.region": "Region (%1×%2)",
   "context.multiRegions": {
@@ -74,6 +77,7 @@
   "pin.close": "Unpin and close",
   "action.close": "Close",
   "status.thinking": "Thinking...",
+  "status.scanningShort": "Scanning...",
   "status.analyzing": "Analyzing screen...",
   "status.searchingWeb": "Searching the web...",
   "status.webGrounded": "WEB",

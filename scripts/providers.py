@@ -148,8 +148,10 @@ def discover_models(provider: str, cfg: dict, live: bool = True, env: dict | Non
 
     try:
         if provider == "ollama":
+            env_map = os.environ if env is None else env
             prov_cfg = (cfg.get("providers") or {}).get("ollama") or {}
-            host = validate_ollama_host(str(prov_cfg.get("host") or "http://127.0.0.1:11434"))
+            raw_host = str(env_map.get("OLLAMA_HOST") or prov_cfg.get("host") or "http://127.0.0.1:11434")
+            host = validate_ollama_host(raw_host)
             data = fetch_json(f"{host}/api/tags")
             for entry in data.get("models") or []:
                 name = str((entry or {}).get("name") or "").strip()
@@ -233,7 +235,9 @@ def test_provider(provider: str, cfg: dict, env: dict | None = None) -> dict:
             return {"ok": True, "provider": provider, "model": f"{cli} ({model})", "latencyMs": ms, "detail": f"{cli} ready"}
 
         if provider == "ollama":
-            host = validate_ollama_host(str(prov_cfg.get("host") or "http://127.0.0.1:11434"))
+            env_map = os.environ if env is None else env
+            raw_host = str(env_map.get("OLLAMA_HOST") or prov_cfg.get("host") or "http://127.0.0.1:11434")
+            host = validate_ollama_host(raw_host)
             data = fetch_json(f"{host}/api/tags")
             count = len(data.get("models") or [])
             ms = int((time.monotonic() - start) * 1000)

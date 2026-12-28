@@ -44,12 +44,17 @@ class ScreenLensTests(unittest.TestCase):
     def test_synthetic_png_dimensions_crop_and_ocr(self):
         with tempfile.TemporaryDirectory() as tmp:
             img_path = os.path.join(tmp, "sample.png")
+            font = "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf"
+            if not os.path.isfile(font):
+                font = subprocess.check_output(["fc-match", "-f", "%{file}", "sans"], text=True).strip()
             subprocess.run(
                 [
                     "magick",
                     "-size",
                     "600x200",
                     "xc:white",
+                    "-font",
+                    font,
                     "-fill",
                     "black",
                     "-pointsize",
@@ -100,7 +105,6 @@ class ScreenLensTests(unittest.TestCase):
 
             # Verify dark-mode multi-style UI (code pills + colored link) preserves all tokens
             dark_path = os.path.join(tmp, "dark_ui.png")
-            font = "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf"
             subprocess.run(
                 [
                     "magick",
@@ -201,8 +205,40 @@ class ScreenLensTests(unittest.TestCase):
                 if created and os.path.exists(red_path):
                     os.unlink(red_path)
 
+            # Verify handoff-direct applies redact-rects-json to outbound image
+            handoff_red = subprocess.run(
+                [
+                    "python3",
+                    os.path.join(ROOT_DIR, "scripts/actions.py"),
+                    "handoff-direct",
+                    "--image",
+                    img_path,
+                    "--redact-rects-json",
+                    json.dumps([{"x": 10, "y": 10, "w": 80, "h": 40}]),
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            h_res = json.loads(handoff_red.stdout)
+            try:
+                self.assertTrue(h_res["ok"])
+                self.assertNotEqual(h_res["imagePath"], img_path)
+                px_h = subprocess.check_output(
+                    ["magick", h_res["imagePath"], "-format", "%[hex:u.p{30,25}]", "info:"],
+                    text=True,
+                ).strip()
+                self.assertTrue(px_h.startswith("000000"), f"Expected redacted handoff pixel, got {px_h}")
+            finally:
+                for p in (h_res.get("contextPath"), h_res.get("imagePath")):
+                    if p and p != img_path and os.path.exists(p):
+                        os.unlink(p)
+
     def test_provider_resolution_and_security_guards(self):
-        self.assertEqual(ask_mod.resolve_provider({}, env={})["provider"], "agent")
+        default_res = ask_mod.resolve_provider({}, env={})
+        self.assertEqual(default_res["provider"], "agent")
+        self.assertEqual(default_res["model"], "default")
         self.assertEqual(
             ask_mod.resolve_provider({}, env={"GEMINI_API_KEY": "k"})["provider"],
             "gemini",
@@ -219,8 +255,35 @@ class ScreenLensTests(unittest.TestCase):
             ask_mod.resolve_provider({"provider": "ollama"}, env={})["host"],
             "http://127.0.0.1:11434",
         )
+        # Bare host:port form from official Ollama docs must normalize cleanly
+        self.assertEqual(ask_mod.validate_ollama_host("127.0.0.1:11434"), "http://127.0.0.1:11434")
+        self.assertEqual(ask_mod.validate_ollama_host("localhost:11434"), "http://localhost:11434")
         with self.assertRaises(ValueError):
             ask_mod.validate_ollama_host("http://evil.example.com:11434")
+        with self.assertRaises(ValueError):
+            ask_mod.validate_ollama_host("evil.example.com:11434")
+
+        # HTTP JSON error formatting extracts clean provider message
+        import io, urllib.error
+        err = urllib.error.HTTPError(
+            "https://api.openai.com/v1/chat/completions",
+            401,
+            "Unauthorized",
+            {},
+            io.BytesIO(b'{"error":{"message":"Incorrect API key provided"}}'),
+        )
+        try:
+            self.assertEqual(ask_mod.format_http_error(err), "HTTP 401: Incorrect API key provided")
+        finally:
+            err.close()
+
+        # cleanup-capture rejects arbitrary paths and removes valid /tmp captures
+        self.assertEqual(actions_mod.cleanup_capture("/etc/passwd"), 1)
+        cap_tmp = f"/tmp/omarchy-screenlens-{os.getuid()}-9999999999999-test.png"
+        with open(cap_tmp, "wb") as f:
+            f.write(b"png")
+        self.assertEqual(actions_mod.cleanup_capture(cap_tmp), 0)
+        self.assertFalse(os.path.exists(cap_tmp))
 
     def test_task_routing_and_handoff_agent_override(self):
         cfg = {
@@ -301,8 +364,25 @@ class ScreenLensTests(unittest.TestCase):
             web_search=True,
         )
         self.assertEqual(oai_resp["tools"], [{"type": "web_search_preview"}])
-        self.assertEqual(oai_resp["input"][0]["content"][1]["type"], "input_image")
         self.assertEqual(oai_resp["input"][1]["content"][0]["type"], "output_text")
+        self.assertEqual(oai_resp["input"][-1]["content"][1]["type"], "input_image")
+
+        # OpenAI chat completions must use max_completion_tokens (compatible with GPT-5 & o-series)
+        oai_chat = ask_mod.build_openai_payload("gpt-5", "hi", "YWJj", "image/png", [])
+        self.assertIn("max_completion_tokens", oai_chat)
+        self.assertNotIn("max_tokens", oai_chat)
+
+        # Assistant-first history (e.g. >10 turns or pinned continue) must keep images and valid user-first alternation
+        asst_first = [{"role": "assistant", "text": "prior pinned answer"}]
+        gem_cont = ask_mod.build_gemini_payload("what changed on screen?", "LIVE_B64", "image/png", asst_first)
+        self.assertEqual(gem_cont["contents"][0]["role"], "user")
+        self.assertEqual(gem_cont["contents"][-1]["role"], "user")
+        self.assertTrue(any("inline_data" in p for p in gem_cont["contents"][-1]["parts"]))
+
+        ant_cont = ask_mod.build_anthropic_payload("claude-haiku-4-5-20251001", "what changed?", "LIVE_B64", "image/png", asst_first)
+        self.assertEqual(ant_cont["messages"][0]["role"], "user")
+        self.assertEqual(ant_cont["messages"][-1]["role"], "user")
+        self.assertTrue(any(b.get("type") == "image" for b in ant_cont["messages"][-1]["content"]))
 
         claude_off = ask_mod.build_agent_cli_command("claude", "describe", web_search=False)
         self.assertIn("Read", claude_off)

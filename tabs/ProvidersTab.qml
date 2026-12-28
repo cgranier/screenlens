@@ -169,6 +169,7 @@ Column {
 
           Ui.Button {
             foreground: tab.panel.fgColor
+            accent: tab.panel.controlAccent
             text: tab.panel.testingProvider ? tab.strings.t("settings.testing") : tab.strings.t("settings.testConnection")
             iconText: "󰙨"
             iconSpinning: tab.panel.testingProvider
@@ -323,6 +324,7 @@ Column {
           Ui.Button {
             id: saveKeyBtn
             foreground: tab.panel.fgColor
+            accent: tab.panel.controlAccent
             anchors.verticalCenter: parent.verticalCenter
             text: tab.strings.t("settings.save")
             fontSize: Style.font.caption

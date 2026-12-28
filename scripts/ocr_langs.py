@@ -111,7 +111,7 @@ def install_pack(code: str, config_path: str = CONFIG_PATH) -> dict:
         raise RuntimeError(err[:220])
 
     # Auto-enable the newly installed language in ScreenLens config.
-    cfg = load_config(config_path)
+    cfg = load_config(config_path, strict=True)
     langs = list(cfg.get("ocrLanguages") or ["eng"])
     if entry["code"] not in langs:
         langs.append(entry["code"])

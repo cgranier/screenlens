@@ -13,7 +13,7 @@ Column {
 
   spacing: Style.space(10)
 
-  readonly property string versionLabel: "v" + String((tab.panel.manifest && tab.panel.manifest.version) || "0.9.2")
+  readonly property string versionLabel: "v" + String((tab.panel.manifest && tab.panel.manifest.version) || "0.9.3")
   readonly property string authorName: String((tab.panel.manifest && tab.panel.manifest.author) || "Carlos Granier")
 
   // ------------------------------------------------------------------ APP CARD

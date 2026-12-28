@@ -130,6 +130,11 @@ assert.equal(sandbox.resolveThemePalette("dark", sysPal).accent, "#ff9900")
 assert.equal(sandbox.resolveThemePalette("dark", sysPal).background, "#181a22")
 assert.equal(sandbox.resolveThemePalette("light", sysPal).accent, "#ff9900")
 assert.equal(sandbox.resolveThemePalette("light", sysPal).background, "#f5f6fa")
+assert.notEqual(
+  sandbox.resolveThemePalette("light", { accent: "#a8c7fa" }).controlAccent,
+  "#a8c7fa",
+  "bright pastel accent must be darkened for controlAccent readability on light surfaces"
+)
 assert.equal(sandbox.resolveThemePalette("invalid", sysPal).background, "#111111")
 
 // 7. Superwhisper voice transcript deduplication (auto-paste on/off + late paste)
@@ -201,6 +206,16 @@ const customChips = plain(sandbox.resolveQuickChips({
 assert.equal(customChips[0].label, "Roast Code")
 assert.equal(customChips[0].task, "vision")
 assert.equal(customChips[1].id, "summarize")
+// Saved unmodified default English labels must still localize in non-English locales
+const localizedDefaults = plain(sandbox.resolveQuickChips({
+  quickChips: [
+    { id: "explain", label: "Explain", icon: "󰋗", action: "prompt", task: "auto", prompt: "Explain." },
+    { id: "summarize", label: "My Custom Sum", icon: "󰦨", action: "prompt", task: "auto", prompt: "Sum." }
+  ]
+}, { explain: "Erklären", summarize: "Zusammenfassen", translate: "Übersetzen", extract: "Text extrahieren" }))
+assert.equal(localizedDefaults[0].label, "Erklären")
+assert.equal(localizedDefaults[1].label, "My Custom Sum")
+assert.equal(localizedDefaults[2].label, "Übersetzen")
 assert.equal(
   sandbox.renderChipPrompt("Translate into {{language}} ({{ LANGUAGE }}).", { language: "Spanish" }),
   "Translate into Spanish (Spanish)."
@@ -496,6 +511,40 @@ assert.equal(splitOcr.count, 1)
 assert.equal(splitOcr.logicalRects.length, 1)
 assert.equal(splitOcr.logicalRects[0].x <= 54, true, "redaction bar must start on first part")
 assert.equal(splitOcr.logicalRects[0].x + splitOcr.logicalRects[0].w >= 458, true, "redaction bar must span full split secret end-to-end")
+
+// Mapped overlay words (using lineKey without raw block/par/line and varying heights) must stay grouped on one line
+const mappedSecretWords = sandbox.mapWordsToOverlay([
+  { text: "API_KEY:", x: 40, y: 100, w: 120, h: 28, block: 1, par: 1, line: 1 },
+  { text: '"zz9SecretVal887766"', x: 170, y: 104, w: 220, h: 20, block: 1, par: 1, line: 1 }
+], 2000, 1000, 1000, 500)
+const mappedSecretRes = plain(sandbox.detectSecrets(mappedSecretWords, [], ""))
+assert.equal(mappedSecretRes.count, 1, "mapped overlay words with lineKey must detect split key/value secrets")
+assert.equal(mappedSecretRes.matches.includes("zz9SecretVal887766"), true)
+
+// Multi-line PEM private key must redact BEGIN header, base64 body lines, AND END footer
+const pemOcrWords = sandbox.mapWordsToOverlay([
+  { text: "-----BEGIN", x: 40, y: 200, w: 120, h: 24, block: 1, par: 1, line: 1 },
+  { text: "RSA", x: 170, y: 200, w: 50, h: 24, block: 1, par: 1, line: 1 },
+  { text: "PRIVATE", x: 230, y: 200, w: 90, h: 24, block: 1, par: 1, line: 1 },
+  { text: "KEY-----", x: 330, y: 200, w: 100, h: 24, block: 1, par: 1, line: 1 },
+  { text: "MIIEpAIBAAKCAQEAv1234567890abcdef", x: 40, y: 236, w: 360, h: 24, block: 1, par: 1, line: 2 },
+  { text: "9876543210ZYXWVUTSRQPONMLKJIHGFED", x: 40, y: 272, w: 360, h: 24, block: 1, par: 1, line: 3 },
+  { text: "-----END", x: 40, y: 308, w: 100, h: 24, block: 1, par: 1, line: 4 },
+  { text: "RSA", x: 150, y: 308, w: 50, h: 24, block: 1, par: 1, line: 4 },
+  { text: "PRIVATE", x: 210, y: 308, w: 90, h: 24, block: 1, par: 1, line: 4 },
+  { text: "KEY-----", x: 310, y: 308, w: 100, h: 24, block: 1, par: 1, line: 4 }
+], 2000, 1000, 1000, 500)
+const pemOcrFound = plain(sandbox.detectSecrets(pemOcrWords, [], ""))
+assert.equal(pemOcrFound.count, 1, "entire PEM key block should count as 1 secret")
+assert.equal(pemOcrFound.logicalRects.length, 1)
+assert.equal(pemOcrFound.logicalRects[0].y + pemOcrFound.logicalRects[0].h >= 166, true, "PEM redaction box must cover down to END line")
+
+const pemText = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\nAAAAE2VjZHNhLXNoYTItbmlzdHAyNTY=\n-----END OPENSSH PRIVATE KEY-----"
+const pemTextFound = plain(sandbox.detectSecrets([], [], pemText))
+assert.equal(pemTextFound.count, 1)
+const scrubbedPem = sandbox.redactText(pemText, pemTextFound)
+assert.equal(scrubbedPem.includes("b3BlbnNzaC1rZXktdjE"), false, "PEM base64 body must be scrubbed from outbound text")
+assert.equal(scrubbedPem.includes("AAAAE2VjZHNh"), false, "all PEM body lines must be scrubbed")
 
 // 0 ms Local Dev & Color Utility Pills (#37)
 const hexColor = plain(sandbox.evaluateLocalUtility("#7aa2f7"))

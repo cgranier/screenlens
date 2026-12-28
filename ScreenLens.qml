@@ -71,14 +71,9 @@ Item {
     translate: strings.t("chip.translate"),
     extract: strings.t("chip.extractText")
   })
-  readonly property var contextActions: root.smartActionsEnabled ? Logic.detectScreenContext({
-    words: root.ocrWords,
-    codes: root.ocrCodes,
-    selectionRects: root.selectionRects,
-    selectedText: root.selectedText,
-    windowClass: root.windowClass,
-    windowTitle: root.windowTitle
-  }) : []
+  // Cached derived detections (recomputed on release / OCR ready rather than
+  // every mouse-move frame so lasso/box/text dragging stays 60fps smooth).
+  property var contextActions: []
   readonly property var activeQrAction: {
     if (!root.selectionRect || !Array.isArray(root.contextActions)) return null
     for (var i = 0; i < root.contextActions.length; i++) {
@@ -96,35 +91,9 @@ Item {
     return null
   }
   property string croppedUtilityText: ""
-  readonly property bool regionHasText: {
-    if (root.selectedText.trim().length > 0) return true
-    if (!root.selectionRect || root.ocrLoading || !Array.isArray(root.ocrWords) || root.ocrWords.length === 0) return false
-    for (var i = 0; i < root.selectionRects.length; i++) {
-      var extracted = Logic.extractWordsInRect(root.ocrWords, root.selectionRects[i])
-      if (extracted && extracted.text && extracted.text.trim().length > 0) return true
-    }
-    return false
-  }
-  readonly property var localUtilityResult: {
-    var candidate = String(root.selectedText || "").trim()
-    if (!candidate && root.selectionRects.length === 1 && !root.ocrLoading && root.ocrWords.length > 0) {
-      var extracted = Logic.extractWordsInRect(root.ocrWords, root.selectionRects[0])
-      if (extracted && extracted.text) {
-        var fastRes = Logic.evaluateLocalUtility(extracted.text)
-        if (fastRes) return fastRes
-      }
-    }
-    if (!candidate && root.selectionRects.length === 1 && root.croppedUtilityText) {
-      candidate = root.croppedUtilityText
-    }
-    if (!candidate) return null
-    return Logic.evaluateLocalUtility(candidate)
-  }
-  readonly property var detectedSecrets: Logic.detectSecrets(
-    root.ocrWords,
-    root.selectionRects,
-    root.selectedText
-  )
+  property bool regionHasText: false
+  property var localUtilityResult: null
+  property var detectedSecrets: ({ count: 0, types: [], logicalRects: [], matches: [] })
   property bool redactSecrets: false
   property int textDragStartIdx: -1
   property var textDragStartPoint: null
@@ -169,6 +138,9 @@ Item {
 
   // Pending stdin payloads / queued commands for Process helpers
   property string pendingAskJson: ""
+  property bool askCancelled: false
+  property bool pendingAskRestart: false
+  property bool keepScreenshotOnClose: false
   property string pendingHandoffJson: ""
   property bool extractCancelled: false
   property bool extractCloseAfter: false
@@ -193,6 +165,7 @@ Item {
   readonly property color surfaceFill: root.frostedBlur ? Util.alpha(bgColor, 0.82) : bgColor
   readonly property color fgColor: resolvedPalette.text
   readonly property color accentColor: resolvedPalette.accent
+  readonly property color controlAccent: resolvedPalette.controlAccent || resolvedPalette.accent
   readonly property color urgentColor: resolvedPalette.urgent
   readonly property color borderColor: resolvedPalette.border
   readonly property color scrimColor: resolvedPalette.scrim
@@ -262,6 +235,18 @@ Item {
 
   function close() {
     root.stopBackgroundWork()
+    var pathToClean = root.screenshotPath
+    var shouldDelete = !root.keepScreenshotOnClose && pathToClean.length > 0
+    root.screenshotPath = ""
+    root.keepScreenshotOnClose = false
+    if (shouldDelete) {
+      Quickshell.execDetached([
+        "/usr/bin/python3",
+        root.pluginDir + "/scripts/actions.py",
+        "cleanup-capture",
+        pathToClean
+      ])
+    }
     root.shiftKeyHeld = false
     root.opened = false
     root.capturing = false
@@ -338,7 +323,14 @@ Item {
     root.selectedText = ""
     root.selectedTextBounds = null
     root.croppedUtilityText = ""
+    root.contextActions = []
+    root.regionHasText = false
+    root.localUtilityResult = null
+    root.detectedSecrets = ({ count: 0, types: [], logicalRects: [], matches: [] })
     root.redactSecrets = false
+    root.askCancelled = false
+    root.pendingAskRestart = false
+    root.keepScreenshotOnClose = false
     root.messages = []
     root.streaming = false
     root.streamingText = ""
@@ -367,7 +359,11 @@ Item {
   }
 
   function stopBackgroundWork() {
-    if (askProc.running) askProc.running = false
+    root.pendingAskRestart = false
+    if (askProc.running) {
+      root.askCancelled = true
+      askProc.running = false
+    }
     if (ocrProc.running) ocrProc.running = false
     if (utilOcrProc.running) utilOcrProc.running = false
     root.pendingExtractCommand = null
@@ -398,6 +394,51 @@ Item {
     root.selectedTextBounds = bounds || null
   }
 
+  function recomputeDetections() {
+    root.contextActions = root.smartActionsEnabled ? Logic.detectScreenContext({
+      words: root.ocrWords,
+      codes: root.ocrCodes,
+      selectionRects: root.selectionRects,
+      selectedText: root.selectedText,
+      windowClass: root.windowClass,
+      windowTitle: root.windowTitle
+    }) : []
+
+    var hasTxt = root.selectedText.trim().length > 0
+    if (!hasTxt && root.selectionRect && !root.ocrLoading && Array.isArray(root.ocrWords) && root.ocrWords.length > 0) {
+      for (var i = 0; i < root.selectionRects.length; i++) {
+        var ex = Logic.extractWordsInRect(root.ocrWords, root.selectionRects[i])
+        if (ex && ex.text && ex.text.trim().length > 0) {
+          hasTxt = true
+          break
+        }
+      }
+    }
+    root.regionHasText = hasTxt
+
+    var utilRes = null
+    var candidate = String(root.selectedText || "").trim()
+    if (!candidate && root.selectionRects.length === 1 && !root.ocrLoading && root.ocrWords.length > 0) {
+      var extracted = Logic.extractWordsInRect(root.ocrWords, root.selectionRects[0])
+      if (extracted && extracted.text) {
+        utilRes = Logic.evaluateLocalUtility(extracted.text)
+      }
+    }
+    if (!utilRes) {
+      if (!candidate && root.selectionRects.length === 1 && root.croppedUtilityText) {
+        candidate = root.croppedUtilityText
+      }
+      if (candidate) utilRes = Logic.evaluateLocalUtility(candidate)
+    }
+    root.localUtilityResult = utilRes
+
+    root.detectedSecrets = Logic.detectSecrets(
+      root.ocrWords,
+      root.selectionRects,
+      root.selectedText
+    )
+  }
+
   function clearSelection() {
     root.lassoPoints = []
     root.lassoPathPoints = []
@@ -414,6 +455,7 @@ Item {
     root.croppedUtilityText = ""
     if (utilOcrProc.running) utilOcrProc.running = false
     root.setSelectedWords([], "", null)
+    root.recomputeDetections()
   }
 
   function probeCroppedUtility() {
@@ -473,6 +515,7 @@ Item {
     root.hoverRegionIndex = -1
     root.hoverHandle = ""
     root.setSelectedWords([], "", null)
+    root.recomputeDetections()
     promptField.forceActiveFocus()
   }
 
@@ -500,6 +543,24 @@ Item {
       panel.width,
       panel.height
     )
+    if (!root.draggingCanvas) root.recomputeDetections()
+  }
+
+  function currentImageRedactRects() {
+    var out = []
+    if (root.redactSecrets && root.detectedSecrets && Array.isArray(root.detectedSecrets.logicalRects)) {
+      for (var ri = 0; ri < root.detectedSecrets.logicalRects.length; ri++) {
+        var imgR = Logic.logicalToImageRect(
+          root.detectedSecrets.logicalRects[ri],
+          panel.width,
+          panel.height,
+          root.imageWidth,
+          root.imageHeight
+        )
+        if (imgR) out.push(imgR)
+      }
+    }
+    return out
   }
 
   function currentImageCrop() {
@@ -541,6 +602,7 @@ Item {
   function submitPrompt(overridePrompt, explicitTask) {
     var text = String(overridePrompt !== undefined ? overridePrompt : promptField.text).trim()
     if (!text) return
+    var wasRunning = askProc.running
     if (root.streaming) {
       root.cancelStreaming()
     }
@@ -559,19 +621,7 @@ Item {
     root.streaming = true
 
     var crops = root.currentImageCrops()
-    var redactRects = []
-    if (root.redactSecrets && root.detectedSecrets && Array.isArray(root.detectedSecrets.logicalRects)) {
-      for (var ri = 0; ri < root.detectedSecrets.logicalRects.length; ri++) {
-        var imgR = Logic.logicalToImageRect(
-          root.detectedSecrets.logicalRects[ri],
-          panel.width,
-          panel.height,
-          root.imageWidth,
-          root.imageHeight
-        )
-        if (imgR) redactRects.push(imgR)
-      }
-    }
+    var redactRects = root.currentImageRedactRects()
     var outboundSelectedText = root.redactSecrets
       ? Logic.redactText(root.selectedText, root.detectedSecrets)
       : root.selectedText
@@ -579,7 +629,7 @@ Item {
       prompt: text,
       task: root.inferTask(explicitTask),
       imagePath: root.screenshotPath,
-      crop: crops.length === 1 ? crops[0] : (crops.length > 1 ? crops[0] : null),
+      crop: crops.length >= 1 ? crops[0] : null,
       crops: crops,
       redactRects: redactRects,
       selectedText: outboundSelectedText,
@@ -588,13 +638,24 @@ Item {
       webSearch: root.webSearchEnabled
     }
     root.pendingAskJson = JSON.stringify(payload)
-    askProc.running = false
-    askProc.running = true
+    if (wasRunning || askProc.running) {
+      root.askCancelled = true
+      root.pendingAskRestart = true
+      askProc.running = false
+    } else {
+      root.askCancelled = false
+      root.pendingAskRestart = false
+      askProc.running = true
+    }
     Qt.callLater(root.scrollAnswersToBottom)
   }
 
   function cancelStreaming() {
-    if (askProc.running) askProc.running = false
+    root.pendingAskRestart = false
+    if (askProc.running) {
+      root.askCancelled = true
+      askProc.running = false
+    }
     var hadPartial = root.streamingText.trim().length > 0
     if (hadPartial) {
       var nextMessages = root.messages.slice()
@@ -866,6 +927,10 @@ Item {
       args.push("--crop")
       args.push(crop.x + "," + crop.y + "," + crop.w + "," + crop.h)
     }
+    if (closeAfter === true) {
+      args.push("--delete-after")
+      root.keepScreenshotOnClose = true
+    }
     Quickshell.execDetached(args)
     if (closeAfter === true) {
       root.notifyCopied()
@@ -904,27 +969,46 @@ Item {
   }
 
   function handoffToAgent() {
-    var allMsgs = root.messages.slice()
+    var allMsgs = []
+    for (var i = 0; i < root.messages.length; i++) {
+      var m = root.messages[i]
+      if (!m) continue
+      allMsgs.push({
+        role: m.role,
+        text: root.redactSecrets ? Logic.redactText(m.text, root.detectedSecrets) : m.text
+      })
+    }
     if (root.streamingText.trim().length > 0) {
-      allMsgs.push({ role: "assistant", text: root.streamingText })
+      allMsgs.push({
+        role: "assistant",
+        text: root.redactSecrets ? Logic.redactText(root.streamingText, root.detectedSecrets) : root.streamingText
+      })
     }
     var crop = root.currentImageCrop()
     var cropSpec = crop ? (crop.x + "," + crop.y + "," + crop.w + "," + crop.h) : ""
+    var redactRects = root.currentImageRedactRects()
     // Detach directly via Omarchy's login-shell Util.execArgv so tearing down
     // the on-demand overlay can never interrupt the handoff or its terminal.
     var handoffSelected = root.redactSecrets
       ? Logic.redactText(root.selectedText, root.detectedSecrets)
       : root.selectedText
+    var handoffDraft = root.redactSecrets
+      ? Logic.redactText(promptField.text, root.detectedSecrets)
+      : promptField.text
+    // Keep screenshot alive for the coding agent (when redactRects is non-empty,
+    // actions.py generates a redacted copy and cleans up the original).
+    root.keepScreenshotOnClose = true
     Util.execArgv([
       "/usr/bin/python3",
       root.pluginDir + "/scripts/actions.py",
       "handoff-direct",
       "--image", root.screenshotPath,
       "--crop", cropSpec,
+      "--redact-rects-json", JSON.stringify(redactRects),
       "--window-class", root.windowClass,
       "--window-title", root.windowTitle,
       "--selected-text", handoffSelected,
-      "--draft", promptField.text,
+      "--draft", handoffDraft,
       "--messages-json", JSON.stringify(allMsgs)
     ])
     root.dismiss()
@@ -1071,6 +1155,7 @@ Item {
           if (!root.launchModeOverride && (defMode === "lasso" || defMode === "box" || defMode === "text") && !root.selectionRect && !root.selectedText) {
             root.mode = defMode
           }
+          if (!root.draggingCanvas) root.recomputeDetections()
         }
       }
     }
@@ -1155,6 +1240,7 @@ Item {
         try { res = JSON.parse(text) } catch (e) { res = null }
         if (res && res.ok && res.text) {
           root.croppedUtilityText = String(res.text).trim()
+          if (!root.draggingCanvas) root.recomputeDetections()
         }
       }
     }
@@ -1177,6 +1263,7 @@ Item {
           var closeAfter = root.extractCloseAfter
           root.extractCloseAfter = false
           root.selectedText = extracted
+          root.recomputeDetections()
           if (closeAfter) root.copyTextAndClose(extracted)
           else root.copyText(extracted)
         } else if (res && !res.ok && res.error) {
@@ -1207,9 +1294,19 @@ Item {
     command: ["/usr/bin/python3", root.pluginDir + "/scripts/ask.py"]
     onStarted: askProc.write(root.pendingAskJson + "\n")
     stdout: SplitParser {
-      onRead: function(line) { root.handleAskEvent(line) }
+      onRead: function(line) {
+        if (!root.askCancelled) root.handleAskEvent(line)
+      }
     }
     onExited: function(code) {
+      if (root.askCancelled) {
+        root.askCancelled = false
+        if (root.pendingAskRestart) {
+          root.pendingAskRestart = false
+          askProc.running = true
+        }
+        return
+      }
       if (root.streaming) {
         var hadPartial = root.streamingText.length > 0
         if (hadPartial) {
@@ -1497,6 +1594,7 @@ Item {
           var postHit = Logic.hitTestRegions(root.selectionRects, mouse.x, mouse.y, 12)
           root.hoverRegionIndex = postHit.index
           root.hoverHandle = postHit.handle
+          root.recomputeDetections()
           root.probeCroppedUtility()
           promptField.forceActiveFocus()
           return
@@ -1540,10 +1638,14 @@ Item {
           root.boxStartPoint = null
           root.boxPreviewRect = null
           root.lassoPinMode = false
+          root.recomputeDetections()
           root.probeCroppedUtility()
-        } else if (root.mode === "text" && root.autoCopyOnRelease && root.selectedText.trim().length > 0) {
-          root.copyTextAndClose(root.selectedText)
-          return
+        } else if (root.mode === "text") {
+          root.recomputeDetections()
+          if (root.autoCopyOnRelease && root.selectedText.trim().length > 0) {
+            root.copyTextAndClose(root.selectedText)
+            return
+          }
         }
         promptField.forceActiveFocus()
       }
@@ -1558,6 +1660,7 @@ Item {
         root.boxStartPoint = null
         root.boxPreviewRect = null
         root.lassoPinMode = false
+        root.recomputeDetections()
       }
 
       onExited: {
@@ -1701,6 +1804,16 @@ Item {
     Ui.BorderSurface {
       id: selectionBar
       readonly property var anchorBounds: root.selectedTextBounds || root.selectionRect
+      readonly property real preferredX: anchorBounds
+        ? Logic.clamp(anchorBounds.x + anchorBounds.w - width, Style.gapsOut, Math.max(Style.gapsOut, panel.width - width - Style.gapsOut))
+        : 0
+      // Avoid overlapping the top-left #N remove badge when 2+ regions are pinned.
+      readonly property bool coversMultiBadge: !!anchorBounds
+        && root.selectionRects.length > 1
+        && !root.selectedTextBounds
+        && preferredX < (anchorBounds.x + Style.space(136))
+      readonly property real belowY: anchorBounds ? (anchorBounds.y + anchorBounds.h + Style.space(8)) : 0
+      readonly property real maxBelowY: panel.height - dockContainer.height - height - Style.space(24)
       visible: !!anchorBounds && !root.draggingCanvas
       color: root.surfaceFill
       borderSpec: root.cardBorderSpec
@@ -1708,13 +1821,13 @@ Item {
       padding: Style.spacing.xs
       implicitWidth: selectionRow.implicitWidth + padding * 2 + Border.left(borderSpec) + Border.right(borderSpec)
       implicitHeight: selectionRow.implicitHeight + padding * 2 + Border.top(borderSpec) + Border.bottom(borderSpec)
-      x: anchorBounds
-        ? Logic.clamp(anchorBounds.x + anchorBounds.w - width, Style.gapsOut, Math.max(Style.gapsOut, panel.width - width - Style.gapsOut))
-        : 0
+      x: preferredX
       y: anchorBounds
-        ? (anchorBounds.y > height + Style.space(64)
-            ? anchorBounds.y - height - Style.space(8)
-            : Math.min(panel.height - dockContainer.height - height - Style.space(24), anchorBounds.y + anchorBounds.h + Style.space(8)))
+        ? ((coversMultiBadge && belowY <= maxBelowY)
+            ? belowY
+            : (anchorBounds.y > height + Style.space(64)
+                ? anchorBounds.y - height - Style.space(8)
+                : Math.min(maxBelowY, belowY)))
         : 0
 
       SLUi.FloatingShadow { anchors.fill: parent; radius: selectionBar.radius }
@@ -1793,6 +1906,7 @@ Item {
 
         Ui.Button {
           foreground: root.fgColor
+          accent: root.controlAccent
           visible: !!root.activeQrAction
           text: root.activeQrAction ? root.contextActionLabel(root.activeQrAction) : ""
           iconText: root.activeQrAction ? root.activeQrAction.icon : "󰐲"
@@ -1802,6 +1916,7 @@ Item {
 
         Ui.Button {
           foreground: root.fgColor
+          accent: root.controlAccent
           visible: !!root.activeCompareAction
           text: root.activeCompareAction ? root.contextActionLabel(root.activeCompareAction) : ""
           iconText: root.activeCompareAction ? root.activeCompareAction.icon : "󱒒"
@@ -1811,6 +1926,7 @@ Item {
 
         Ui.Button {
           foreground: root.fgColor
+          accent: root.controlAccent
           visible: root.selectedText.length > 0 && !root.selectionRect
           text: strings.t("action.copyText")
           iconText: "󰆏"
@@ -1819,6 +1935,7 @@ Item {
 
         Ui.Button {
           foreground: root.fgColor
+          accent: root.controlAccent
           visible: !!root.selectionRect
           text: strings.t("action.copyText")
           iconText: "󰗧"
@@ -1827,6 +1944,7 @@ Item {
 
         Ui.Button {
           foreground: root.fgColor
+          accent: root.controlAccent
           visible: !!root.selectionRect
           text: strings.t("action.copyImage")
           iconText: "󰋩"
@@ -1835,6 +1953,7 @@ Item {
 
         Ui.Button {
           foreground: root.fgColor
+          accent: root.controlAccent
           visible: root.selectedText.length > 0 || !!root.selectionRect
           text: !root.selectionRect
             ? strings.t("action.copyAndClose")
@@ -1850,10 +1969,14 @@ Item {
 
         Ui.Button {
           foreground: root.fgColor
+          accent: root.controlAccent
           text: strings.t("action.askSelection")
           iconText: "󰚩"
           selected: true
-          onClicked: root.runQuickChip("explain")
+          onClicked: {
+            if (promptField.text.trim().length > 0) root.submitPrompt()
+            else root.runQuickChip("explain")
+          }
         }
 
         Ui.Button {
@@ -2120,7 +2243,7 @@ Item {
           anchors.leftMargin: answerCard.contentLeftInset
           spacing: Style.spacing.sm
 
-          // Header row with provider badge + Copy / Continue in Agent / Clear
+          // Header row with provider badge + Copy / Continue in Agent / compact Pin, Copy & Close, Clear
           Item {
             id: answerHeader
             width: parent.width
@@ -2129,34 +2252,52 @@ Item {
             Row {
               id: providerRow
               anchors.left: parent.left
+              anchors.right: answerActionRow.left
+              anchors.rightMargin: Style.spacing.sm
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(6)
+              clip: true
 
               Rectangle {
+                id: provDot
                 anchors.verticalCenter: parent.verticalCenter
                 width: Style.space(7)
                 height: Style.space(7)
                 radius: width / 2
-                color: root.accentColor
+                color: root.controlAccent
               }
 
               PlainText {
+                id: provNameLabel
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(
+                  implicitWidth,
+                  Math.max(
+                    Style.space(48),
+                    providerRow.width
+                      - provDot.width
+                      - (webBadgeRect.visible ? (webBadgeRect.implicitWidth + providerRow.spacing) : 0)
+                      - (thinkingLabel.visible ? (thinkingLabel.implicitWidth + providerRow.spacing) : 0)
+                      - providerRow.spacing
+                  )
+                )
                 text: (root.providerLabel || strings.t("app.title")).toUpperCase()
                 color: Util.alpha(root.fgColor, 0.72)
                 font.family: root.uiFont
                 font.pixelSize: Style.font.caption
                 font.bold: true
                 font.letterSpacing: 0.8
+                elide: Text.ElideRight
               }
 
               Rectangle {
+                id: webBadgeRect
                 visible: root.answerUsedWebSearch
                 anchors.verticalCenter: parent.verticalCenter
                 radius: Math.min(3, root.cornerRadius)
-                color: Util.alpha(root.accentColor, 0.16)
+                color: Util.alpha(root.controlAccent, 0.16)
                 border.width: 1
-                border.color: Util.alpha(root.accentColor, 0.42)
+                border.color: Util.alpha(root.controlAccent, 0.42)
                 implicitWidth: webBadgeRow.implicitWidth + Style.space(10)
                 implicitHeight: webBadgeRow.implicitHeight + Style.space(4)
 
@@ -2168,7 +2309,7 @@ Item {
                   PlainText {
                     anchors.verticalCenter: parent.verticalCenter
                     text: "󰖟"
-                    color: root.accentColor
+                    color: root.controlAccent
                     font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                   }
@@ -2176,7 +2317,7 @@ Item {
                   PlainText {
                     anchors.verticalCenter: parent.verticalCenter
                     text: strings.t("status.webGrounded")
-                    color: root.accentColor
+                    color: root.controlAccent
                     font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                     font.bold: true
@@ -2186,10 +2327,11 @@ Item {
               }
 
               PlainText {
+                id: thinkingLabel
                 visible: root.streaming
                 anchors.verticalCenter: parent.verticalCenter
                 text: "· " + strings.t("status.thinking")
-                color: root.accentColor
+                color: root.controlAccent
                 font.family: root.uiFont
                 font.pixelSize: Style.font.caption
                 font.bold: true
@@ -2204,8 +2346,8 @@ Item {
 
               Ui.Button {
                 foreground: root.fgColor
+                accent: root.controlAccent
                 visible: root.latestAssistantText().length > 0
-                text: strings.t("action.pin")
                 iconText: "󰐃"
                 fontSize: Style.font.bodySmall
                 tooltipText: strings.t("action.pinTooltip")
@@ -2214,6 +2356,7 @@ Item {
 
               Ui.Button {
                 foreground: root.fgColor
+                accent: root.controlAccent
                 visible: root.latestAssistantText().length > 0
                 text: strings.t("action.copy")
                 iconText: "󰆏"
@@ -2223,8 +2366,8 @@ Item {
 
               Ui.Button {
                 foreground: root.fgColor
+                accent: root.controlAccent
                 visible: root.latestAssistantText().length > 0
-                text: strings.t("action.copyAndClose")
                 iconText: "󰅎"
                 fontSize: Style.font.bodySmall
                 tooltipText: strings.t("action.copyAndCloseTooltip")
@@ -2233,6 +2376,7 @@ Item {
 
               Ui.Button {
                 foreground: root.fgColor
+                accent: root.controlAccent
                 text: strings.t("action.handoff")
                 iconText: "󰆍"
                 fontSize: Style.font.bodySmall
@@ -2242,9 +2386,10 @@ Item {
 
               Ui.Button {
                 foreground: root.fgColor
-                text: strings.t("action.newChat")
+                accent: root.controlAccent
                 iconText: "󰃢"
                 fontSize: Style.font.bodySmall
+                tooltipText: strings.t("action.newChat")
                 onClicked: {
                   root.cancelStreaming()
                   root.messages = []
@@ -2664,8 +2809,9 @@ Item {
           anchors.leftMargin: promptBar.contentLeftInset
           spacing: Style.spacing.xs
 
-          // Context badge, Web Search grounding toggle & live voice status strip
+          // Context badge, Web Search grounding toggle & live voice / OCR status strip
           Item {
+            id: promptStatusRow
             width: parent.width
             implicitHeight: Math.max(ctxBadge.implicitHeight, webSearchToggle.implicitHeight, voiceStrip.implicitHeight)
 
@@ -2674,11 +2820,11 @@ Item {
               anchors.left: parent.left
               anchors.verticalCenter: parent.verticalCenter
               radius: Math.min(4, root.cornerRadius)
-              color: Util.alpha(root.accentColor, 0.14)
+              color: Util.alpha(root.controlAccent, 0.14)
               border.width: 1
-              border.color: Util.alpha(root.accentColor, 0.34)
+              border.color: Util.alpha(root.controlAccent, 0.34)
               implicitHeight: ctxRow.implicitHeight + Style.space(5)
-              implicitWidth: ctxRow.implicitWidth + Style.space(14)
+              implicitWidth: Math.min(ctxRow.implicitWidth + Style.space(14), promptStatusRow.width * 0.45)
 
               Row {
                 id: ctxRow
@@ -2690,17 +2836,19 @@ Item {
                   width: Style.space(5)
                   height: Style.space(5)
                   radius: width / 2
-                  color: root.accentColor
+                  color: root.controlAccent
                 }
 
                 PlainText {
                   id: ctxLabel
                   anchors.verticalCenter: parent.verticalCenter
+                  width: Math.min(implicitWidth, Math.max(Style.space(40), promptStatusRow.width * 0.45 - Style.space(26)))
                   text: root.contextBadgeText()
-                  color: root.accentColor
+                  color: root.controlAccent
                   font.family: root.uiFont
                   font.pixelSize: Style.font.caption
                   font.bold: true
+                  elide: Text.ElideRight
                 }
               }
             }
@@ -2713,11 +2861,11 @@ Item {
               anchors.verticalCenter: parent.verticalCenter
               radius: Math.min(4, root.cornerRadius)
               color: root.webSearchEnabled
-                ? Util.alpha(root.accentColor, 0.22)
+                ? Util.alpha(root.controlAccent, 0.22)
                 : (webToggleHover.hovered ? root.hoverFill : root.restFill)
               border.width: 1
               border.color: root.webSearchEnabled
-                ? Util.alpha(root.accentColor, 0.72)
+                ? Util.alpha(root.controlAccent, 0.72)
                 : (webToggleHover.hovered ? Util.alpha(root.fgColor, 0.28) : root.hairlineColor)
               implicitHeight: ctxBadge.implicitHeight
               implicitWidth: webToggleRow.implicitWidth + Style.space(14)
@@ -2730,7 +2878,7 @@ Item {
                 PlainText {
                   anchors.verticalCenter: parent.verticalCenter
                   text: "󰖟"
-                  color: root.webSearchEnabled ? root.accentColor : root.mutedInk
+                  color: root.webSearchEnabled ? root.controlAccent : root.mutedInk
                   font.family: root.uiFont
                   font.pixelSize: Style.font.caption
                 }
@@ -2761,20 +2909,57 @@ Item {
               }
             }
 
+            // Quiet non-blocking indicator while initial OCR & secret scan is running
+            Rectangle {
+              id: ocrScanPill
+              visible: root.voiceState === "idle" && root.ocrLoading
+              anchors.left: webSearchToggle.right
+              anchors.leftMargin: Style.spacing.xs
+              anchors.verticalCenter: parent.verticalCenter
+              radius: Math.min(4, root.cornerRadius)
+              color: root.restFill
+              border.width: 1
+              border.color: root.hairlineColor
+              implicitHeight: ctxBadge.implicitHeight
+              implicitWidth: ocrScanRow.implicitWidth + Style.space(12)
+
+              Row {
+                id: ocrScanRow
+                anchors.centerIn: parent
+                spacing: Style.space(5)
+
+                Rectangle {
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: Style.space(5)
+                  height: Style.space(5)
+                  radius: width / 2
+                  color: root.controlAccent
+                }
+
+                PlainText {
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: strings.t("status.scanningShort")
+                  color: root.mutedInk
+                  font.family: root.uiFont
+                  font.pixelSize: Style.font.caption
+                }
+              }
+            }
+
             // Quiet pre-send secret guardrail & 1-click Auto-Redact toggle (invisible when clean)
             Rectangle {
               id: secretGuardPill
-              visible: root.voiceState === "idle" && root.detectedSecrets && root.detectedSecrets.count > 0
+              visible: root.voiceState === "idle" && !root.ocrLoading && root.detectedSecrets && root.detectedSecrets.count > 0
               anchors.left: webSearchToggle.right
               anchors.leftMargin: Style.spacing.xs
               anchors.verticalCenter: parent.verticalCenter
               radius: Math.min(4, root.cornerRadius)
               color: root.redactSecrets
-                ? (secretHover.hovered ? Util.alpha(root.accentColor, 0.28) : Util.alpha(root.accentColor, 0.18))
+                ? (secretHover.hovered ? Util.alpha(root.controlAccent, 0.28) : Util.alpha(root.controlAccent, 0.18))
                 : (secretHover.hovered ? Util.alpha(root.urgentColor, 0.26) : Util.alpha(root.urgentColor, 0.16))
               border.width: 1
               border.color: root.redactSecrets
-                ? Util.alpha(root.accentColor, 0.65)
+                ? Util.alpha(root.controlAccent, 0.65)
                 : Util.alpha(root.urgentColor, 0.68)
               implicitHeight: ctxBadge.implicitHeight
               implicitWidth: secretGuardRow.implicitWidth + Style.space(14)
@@ -2787,7 +2972,7 @@ Item {
                 PlainText {
                   anchors.verticalCenter: parent.verticalCenter
                   text: root.redactSecrets ? "󰕥" : "󰻣"
-                  color: root.redactSecrets ? root.accentColor : root.urgentColor
+                  color: root.redactSecrets ? root.controlAccent : root.urgentColor
                   font.family: root.uiFont
                   font.pixelSize: Style.font.caption
                 }
@@ -2863,16 +3048,21 @@ Item {
                 text: root.voiceState === "recording"
                   ? (root.voiceAutoSubmitPending ? strings.t("voice.listeningAutoAsk") : strings.t("voice.listening"))
                   : strings.t("voice.transcribing")
-                color: root.voiceState === "recording" ? root.urgentColor : root.accentColor
+                color: root.voiceState === "recording" ? root.urgentColor : root.controlAccent
                 font.family: root.uiFont
                 font.pixelSize: Style.font.caption
                 font.bold: true
               }
             }
 
-            // Quiet keyboard hints aligned right
+            // Quiet keyboard hints aligned right (auto-hidden if left pills need the space)
             Row {
-              visible: root.voiceState === "idle"
+              id: keyHintsRow
+              readonly property real leftUsedWidth: ctxBadge.width
+                + Style.spacing.xs + webSearchToggle.width
+                + (ocrScanPill.visible ? (Style.spacing.xs + ocrScanPill.width) : 0)
+                + (secretGuardPill.visible ? (Style.spacing.xs + secretGuardPill.width) : 0)
+              visible: root.voiceState === "idle" && (leftUsedWidth + implicitWidth + Style.space(16)) <= promptStatusRow.width
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(8)
@@ -2883,7 +3073,7 @@ Item {
                 SLUi.KeyCap { anchors.verticalCenter: parent.verticalCenter; label: "Tab"; fgColor: root.fgColor; cornerRadius: root.cornerRadius; uiFont: root.uiFont }
                 PlainText {
                   anchors.verticalCenter: parent.verticalCenter
-                  text: "Mode"
+                  text: strings.t("hint.keyMode")
                   color: root.mutedInk
                   font.family: root.uiFont
                   font.pixelSize: Style.font.caption
@@ -2896,7 +3086,7 @@ Item {
                 PlainText {
                   anchors.verticalCenter: parent.verticalCenter
                   text: strings.t("prompt.webSearch")
-                  color: root.webSearchEnabled ? root.accentColor : root.mutedInk
+                  color: root.webSearchEnabled ? root.controlAccent : root.mutedInk
                   font.family: root.uiFont
                   font.pixelSize: Style.font.caption
                 }
@@ -2907,7 +3097,7 @@ Item {
                 SLUi.KeyCap { anchors.verticalCenter: parent.verticalCenter; label: "Ctrl+M"; fgColor: root.fgColor; cornerRadius: root.cornerRadius; uiFont: root.uiFont }
                 PlainText {
                   anchors.verticalCenter: parent.verticalCenter
-                  text: "Voice"
+                  text: strings.t("hint.keyVoice")
                   color: root.mutedInk
                   font.family: root.uiFont
                   font.pixelSize: Style.font.caption
@@ -2919,7 +3109,7 @@ Item {
                 SLUi.KeyCap { anchors.verticalCenter: parent.verticalCenter; label: "Esc"; fgColor: root.fgColor; cornerRadius: root.cornerRadius; uiFont: root.uiFont }
                 PlainText {
                   anchors.verticalCenter: parent.verticalCenter
-                  text: "Close"
+                  text: strings.t("hint.keyClose")
                   color: root.mutedInk
                   font.family: root.uiFont
                   font.pixelSize: Style.font.caption
@@ -3021,6 +3211,7 @@ Item {
               iconText: root.voiceState === "recording" ? "󰓛" : "󰍬"
               iconSpinning: root.voiceState === "transcribing"
               foreground: root.voiceState === "recording" ? root.urgentColor : root.fgColor
+              accent: root.voiceState === "recording" ? root.urgentColor : root.controlAccent
               selected: root.voiceState === "recording"
               bordered: true
               tooltipText: strings.t("voice.start")
@@ -3029,6 +3220,7 @@ Item {
 
             Ui.Button {
               foreground: root.fgColor
+              accent: root.controlAccent
               id: sendBtn
               anchors.verticalCenter: parent.verticalCenter
               text: root.streaming ? strings.t("prompt.stop") : strings.t("prompt.send")
@@ -3044,6 +3236,7 @@ Item {
 
             Ui.Button {
               foreground: root.fgColor
+              accent: root.controlAccent
               id: handoffBtn
               anchors.verticalCenter: parent.verticalCenter
               iconText: "󰆍"

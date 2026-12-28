@@ -15,6 +15,9 @@
     "other": "%1 palavras detectadas"
   },
   "hint.ocrEmpty": "Nenhum texto selecionável detectado",
+  "hint.keyMode": "Modo",
+  "hint.keyVoice": "Voz",
+  "hint.keyClose": "Fechar",
   "context.fullScreen": "Tela cheia",
   "context.region": "Região (%1×%2)",
   "context.multiRegions": {
@@ -74,6 +77,7 @@
   "pin.close": "Desafixar e fechar",
   "action.close": "Fechar",
   "status.thinking": "Pensando...",
+  "status.scanningShort": "Lendo...",
   "status.analyzing": "Analisando tela...",
   "status.searchingWeb": "Pesquisando na web...",
   "status.webGrounded": "WEB",

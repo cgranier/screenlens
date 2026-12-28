@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as QQC
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
@@ -32,6 +33,7 @@ Ui.Panel {
   readonly property color bgColor: resolvedPalette.background
   readonly property color fgColor: resolvedPalette.text
   readonly property color accentColor: resolvedPalette.accent
+  readonly property color controlAccent: resolvedPalette.controlAccent || resolvedPalette.accent
   readonly property color urgentColor: resolvedPalette.urgent
   readonly property color borderColor: resolvedPalette.border
   readonly property color onAccentInk: Logic.inkOn(String(accentColor))
@@ -529,7 +531,7 @@ Ui.Panel {
       return (p.model || "llama3.2-vision") + " · " + (p.host || "http://127.0.0.1:11434")
     }
     if (provId === "agent") {
-      return (p.cli || "default") + " · " + (p.model || "haiku")
+      return (p.cli || "default") + " · " + (p.model || "default")
     }
     var keyBadge = p.hasKey ? (strings.t("settings.keySet") + " " + (p.maskedKey || "")) : strings.t("settings.keyUnset")
     return (p.model || "") + " · " + keyBadge
@@ -1299,9 +1301,11 @@ Ui.Panel {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
 
+            QQC.ScrollBar.vertical: QQC.ScrollBar { policy: QQC.ScrollBar.AsNeeded }
+
             Column {
               id: bodyStack
-              width: bodyFlick.width
+              width: bodyFlick.width - Style.space(4)
               spacing: Style.space(12)
 
               SLTabs.GeneralTab {
@@ -1510,7 +1514,7 @@ Ui.Panel {
 
                 PlainText {
                   anchors.verticalCenter: parent.verticalCenter
-                  text: "v" + String((root.manifest && root.manifest.version) || "0.9.2")
+                  text: "v" + String((root.manifest && root.manifest.version) || "0.9.3")
                   color: root.activeTab === "about"
                     ? root.fgColor
                     : (aboutHover.hovered ? root.secondaryInk : Util.alpha(root.fgColor, 0.42))

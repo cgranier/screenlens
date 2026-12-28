@@ -285,6 +285,96 @@ class ConfigBackendTests(unittest.TestCase):
         self.assertEqual(custom["quickChips"][2]["id"], "translate")
         self.assertEqual(custom["quickChips"][3]["id"], "extract")
 
+    def test_malformed_config_refuses_overwrite_and_backs_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "screenlens.json")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                f.write('{"providers": {"gemini": {"apiKey": "keep-me"}} BROKEN')
+            os.chmod(cfg_path, 0o600)
+
+            proc = subprocess.run(
+                [
+                    "python3",
+                    os.path.join(ROOT_DIR, "scripts/config.py"),
+                    "--config",
+                    cfg_path,
+                    "patch",
+                    '{"theme":"dark"}',
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            res = json.loads(proc.stdout)
+            self.assertFalse(res["ok"])
+            self.assertIn("Malformed config", res["error"])
+            # Original malformed file must not be overwritten with defaults.
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                self.assertIn("keep-me", f.read())
+            backups = [fn for fn in os.listdir(tmp) if ".corrupt." in fn]
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(tmp, backups[0])).st_mode), 0o600)
+
+    def test_voice_keybind_preserves_main_rebind_and_unbound_get(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bindings = os.path.join(tmp, "bindings.lua")
+            cfg = os.path.join(tmp, "screenlens.json")
+
+            # Bind main with --rebind first (no voice binding).
+            subprocess.run(
+                [
+                    "python3",
+                    os.path.join(ROOT_DIR, "scripts/config.py"),
+                    "--config",
+                    cfg,
+                    "--bindings",
+                    bindings,
+                    "set-keybind",
+                    "SUPER + ALT + A",
+                    "--rebind",
+                    "--no-reload",
+                ],
+                check=True,
+                capture_output=True,
+            )
+            # `get` must report empty voiceKeybind when managed block has no voice bind.
+            get_proc = subprocess.run(
+                [
+                    "python3",
+                    os.path.join(ROOT_DIR, "scripts/config.py"),
+                    "--config",
+                    cfg,
+                    "--bindings",
+                    bindings,
+                    "get",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(json.loads(get_proc.stdout)["config"]["voiceKeybind"], "")
+
+            # Adding voice keybind without --rebind must preserve main's o.rebind.
+            subprocess.run(
+                [
+                    "python3",
+                    os.path.join(ROOT_DIR, "scripts/config.py"),
+                    "--config",
+                    cfg,
+                    "--bindings",
+                    bindings,
+                    "set-voice-keybind",
+                    "SUPER + ALT + V",
+                    "--no-reload",
+                ],
+                check=True,
+                capture_output=True,
+            )
+            with open(bindings, "r", encoding="utf-8") as f:
+                text = f.read()
+            self.assertIn('o.rebind("SUPER + ALT + A"', text)
+            self.assertIn('o.bind("SUPER + ALT + V"', text)
+
 
 if __name__ == "__main__":
     unittest.main()

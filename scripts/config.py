@@ -255,7 +255,7 @@ DEFAULT_CONFIG = {
         "anthropic": {"apiKey": "", "model": "claude-haiku-4-5-20251001"},
         "openai": {"apiKey": "", "model": "gpt-4.1-mini"},
         "ollama": {"host": "http://127.0.0.1:11434", "model": "llama3.2-vision"},
-        "agent": {"cli": "default", "model": "haiku"},
+        "agent": {"cli": "default", "model": "default"},
     },
     "taskRouting": {
         "enabled": False,
@@ -345,11 +345,28 @@ def normalize_config(raw: dict | None) -> dict:
     return cfg
 
 
-def load_config(path: str = CONFIG_PATH) -> dict:
+def load_config(path: str = CONFIG_PATH, strict: bool = False) -> dict:
+    if not os.path.exists(path):
+        return normalize_config(None)
     try:
         with open(path, "r", encoding="utf-8") as f:
             raw = json.load(f)
-    except (OSError, json.JSONDecodeError):
+        if not isinstance(raw, dict):
+            raise json.JSONDecodeError("Config root must be a JSON object", "", 0)
+    except json.JSONDecodeError as exc:
+        if strict:
+            backup = f"{path}.corrupt.{int(time.time())}"
+            try:
+                shutil.copy2(path, backup)
+                os.chmod(backup, 0o600)
+            except OSError:
+                backup = ""
+            hint = f" (backed up to {backup})" if backup else ""
+            raise RuntimeError(f"Malformed config file {path}{hint}: {exc}") from exc
+        raw = None
+    except OSError as exc:
+        if strict:
+            raise RuntimeError(f"Could not read config file {path}: {exc}") from exc
         raw = None
     return normalize_config(raw)
 
@@ -465,32 +482,40 @@ def apply_bindings_text(
     return cleaned + "\n\n" + block + "\n"
 
 
-def read_keybind_from_bindings(bindings_path: str = BINDINGS_PATH) -> str:
+def read_keybind_info_from_bindings(bindings_path: str = BINDINGS_PATH) -> tuple[str, bool]:
     try:
         with open(bindings_path, "r", encoding="utf-8") as f:
             text = f.read()
     except OSError:
-        return ""
+        return "", False
     escaped_id = re.escape(PLUGIN_ID)
     match = re.search(
-        rf'o\.(?:re)?bind\(\s*"([^"]+)"\s*,\s*"[^"]*"\s*,\s*\{{\s*panel\s*=\s*"(?:{escaped_id}|carlos\.screenlens)"\s*\}}\s*\)',
+        rf'o\.(re)?bind\(\s*"([^"]+)"\s*,\s*"[^"]*"\s*,\s*\{{\s*panel\s*=\s*"(?:{escaped_id}|carlos\.screenlens)"\s*\}}\s*\)',
         text,
     )
-    return match.group(1) if match else ""
+    return (match.group(2), bool(match.group(1))) if match else ("", False)
+
+
+def read_keybind_from_bindings(bindings_path: str = BINDINGS_PATH) -> str:
+    return read_keybind_info_from_bindings(bindings_path)[0]
+
+
+def read_voice_keybind_info_from_bindings(bindings_path: str = BINDINGS_PATH) -> tuple[str, bool]:
+    try:
+        with open(bindings_path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return "", False
+    escaped_id = re.escape(PLUGIN_ID)
+    match = re.search(
+        rf'o\.(re)?bind\(\s*"([^"]+)"\s*,\s*"[^"]*"\s*,\s*"omarchy-shell\s+shell\s+summon\s+(?:{escaped_id}|carlos\.screenlens)[^\n]*voice[^\n]*"\s*\)',
+        text,
+    )
+    return (match.group(2), bool(match.group(1))) if match else ("", False)
 
 
 def read_voice_keybind_from_bindings(bindings_path: str = BINDINGS_PATH) -> str:
-    try:
-        with open(bindings_path, "r", encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
-        return ""
-    escaped_id = re.escape(PLUGIN_ID)
-    match = re.search(
-        rf'o\.(?:re)?bind\(\s*"([^"]+)"\s*,\s*"[^"]*"\s*,\s*"omarchy-shell\s+shell\s+summon\s+(?:{escaped_id}|carlos\.screenlens)[^\n]*voice[^\n]*"\s*\)',
-        text,
-    )
-    return match.group(1) if match else ""
+    return read_voice_keybind_info_from_bindings(bindings_path)[0]
 
 
 def render_layer_rule_block(namespace: str = LAYER_NAMESPACE, blur: bool = False) -> str:
@@ -581,7 +606,7 @@ def set_frosted_blur(
         reload_hyprland=reload_hyprland,
         blur=flag,
     )
-    cfg = load_config(config_path)
+    cfg = load_config(config_path, strict=True)
     cfg["frostedBlur"] = flag
     saved = save_config(cfg, config_path)
     return {
@@ -616,7 +641,7 @@ def set_keybind(
     voice_rebind: bool | None = None,
 ) -> dict:
     normalized = normalize_keybind(chord)
-    existing_voice = read_voice_keybind_from_bindings(bindings_path)
+    existing_voice, existing_voice_rebind = read_voice_keybind_info_from_bindings(bindings_path)
     if voice_chord is None:
         normalized_voice = existing_voice
     else:
@@ -624,7 +649,7 @@ def set_keybind(
         normalized_voice = normalize_keybind(raw_voice) if raw_voice else ""
     if normalized_voice and normalized_voice == normalized:
         raise ValueError("Voice keybind must be different from the main ScreenLens keybind")
-    eff_voice_rebind = rebind if voice_rebind is None else bool(voice_rebind)
+    eff_voice_rebind = existing_voice_rebind if voice_rebind is None else bool(voice_rebind)
 
     existing = ""
     had_file = os.path.isfile(bindings_path)
@@ -666,7 +691,7 @@ def set_keybind(
                 subprocess.run(["hyprctl", "reload"], capture_output=True, timeout=10)
             raise RuntimeError(f"Hyprland rejected keybind (rolled back): {err_msg}")
 
-    cfg = load_config(config_path)
+    cfg = load_config(config_path, strict=True)
     cfg["keybind"] = normalized
     if voice_chord is not None:
         cfg["voiceKeybind"] = normalized_voice
@@ -724,6 +749,13 @@ def main() -> int:
             live_voice_kb = read_voice_keybind_from_bindings(args.bindings)
             if live_voice_kb:
                 cfg["voiceKeybind"] = live_voice_kb
+            elif os.path.isfile(args.bindings):
+                try:
+                    with open(args.bindings, "r", encoding="utf-8") as bf:
+                        if BLOCK_BEGIN in bf.read():
+                            cfg["voiceKeybind"] = ""
+                except OSError:
+                    pass
             out = redact_config(cfg) if args.redact else cfg
             print(json.dumps({"ok": True, "config": out}), flush=True)
             return 0
@@ -754,7 +786,7 @@ def main() -> int:
             patch_obj = json.loads(raw)
             if not isinstance(patch_obj, dict):
                 raise ValueError("patch must be a JSON object")
-            current = load_config(args.config)
+            current = load_config(args.config, strict=True)
             merged = deep_merge(current, patch_obj)
             saved = save_config(merged, args.config)
             print(json.dumps({"ok": True, "config": redact_config(saved)}), flush=True)
@@ -786,11 +818,12 @@ def main() -> int:
                     reload_hyprland=False,
                     blur=cur_blur,
                 )
-            current_main = read_keybind_from_bindings(args.bindings) or load_config(args.config).get("keybind") or DEFAULT_CONFIG["keybind"]
+            live_main, live_main_rebind = read_keybind_info_from_bindings(args.bindings)
+            current_main = live_main or load_config(args.config).get("keybind") or DEFAULT_CONFIG["keybind"]
             target_voice = "" if args.clear else args.chord
             res = set_keybind(
                 current_main,
-                rebind=args.rebind,
+                rebind=live_main_rebind,
                 bindings_path=args.bindings,
                 config_path=args.config,
                 reload_hyprland=not args.no_reload,
