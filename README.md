@@ -1,12 +1,12 @@
 # ScreenLens
 
+![ScreenLens — Circle-to-Search AI overlay for Omarchy Linux](docs/social-preview.png)
+
 An Android "Circle to Search"-style on-screen AI overlay and Settings panel plugin for [Omarchy](https://omarchy.org) (`io.github.cgranier.screenlens`).
 
 Summon ScreenLens over any window or workspace, circle or box one or more regions, select live OCR text, ask out loud hands-free with Superwhisper, and stream fast answers directly from your preferred AI provider—or hand the entire visual context straight off to your Omarchy coding agent.
 
 > **Public Beta (`v0.9.3`):** ScreenLens is in active beta for early Omarchy testers. Bug reports and ideas are very welcome in [Issues](https://github.com/cgranier/screenlens/issues).
-
-![ScreenLens overlay comparing two pinned regions with live web grounding](docs/overlay-demo.png)
 
 ## Features
 
@@ -39,6 +39,10 @@ Summon ScreenLens over any window or workspace, circle or box one or more region
   - **About:** Click the version badge in the footer for project links, update checks, license/privacy summary, and support link.
 
 ## Screenshots
+
+### Multi-Region Comparison & Live Web Grounding
+
+![ScreenLens overlay comparing two pinned regions with live web grounding](docs/overlay-demo.png)
 
 ### Context-Aware Table Extraction (Markdown + CSV)
 
@@ -116,8 +120,8 @@ Bar widget: **Left-click** opens Settings (`c` captures, `v` launches Voice Ask)
 ## Privacy & Security
 
 - **Local-only secret storage:** API keys saved in Settings are stored exclusively in `~/.config/omarchy/screenlens.json` with `0600` (owner-only) permissions—never in `~/.config/omarchy/shell.json` and never passed in command-line arguments. Environment variables (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OLLAMA_HOST`) are also auto-detected.
-- **Zero persistent capture or chat storage:** ScreenLens never saves screenshots or conversation history to disk. Pinned notes and `Ctrl+Z` undo live strictly in RAM for your current session and vanish on unpin or logout; ephemeral `/tmp` captures exist only for the active request and are auto-cleaned.
-- **Pre-send secret warning & 1-click Auto-Redact:** Local OCR automatically scans the active capture scope for API keys, tokens, `.env` secrets, private key headers, and Luhn-valid payment cards. When spotted, a quiet guardrail pill appears on the prompt bar; one click blacks out those exact regions on the outbound screenshot and scrubs matched tokens from outbound text before anything leaves your machine.
+- **Zero persistent capture or chat storage:** ScreenLens never saves screenshots or conversation history to disk. Pinned notes and `Ctrl+Z` undo live strictly in RAM for your current session and vanish on unpin or logout; ephemeral `/tmp` captures are deleted immediately on overlay close (retained only when handing off to a coding agent).
+- **Pre-send secret warning & 1-click Auto-Redact:** Local OCR automatically scans the active capture scope for API keys, tokens, `.env` secrets, full multi-line PEM private key blocks, and Luhn-valid payment cards. When spotted, a quiet guardrail pill appears on the prompt bar; one click blacks out those exact regions on the outbound screenshot and scrubs matched secrets from outbound text before anything leaves your machine—including during **Continue in Agent** handoffs.
 - **No telemetry:** Screenshots and prompts are sent only to the AI provider or local CLI you explicitly choose.
 - **Safe QML rendering:** All dynamic text is rendered through a plain-text wrapper (`PlainText`) to prevent markup injection inside the shell process.
 
