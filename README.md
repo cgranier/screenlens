@@ -1,5 +1,6 @@
 # ScreenLens
 
+[![CI](https://github.com/cgranier/screenlens/actions/workflows/ci.yml/badge.svg)](https://github.com/cgranier/screenlens/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/cgranier/screenlens?include_prereleases&display_name=tag&color=7aa2f7&labelColor=0b0f14)](https://github.com/cgranier/screenlens/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-aab3bc?labelColor=0b0f14)](LICENSE)
 ![Omarchy / Hyprland](https://img.shields.io/badge/Omarchy-Quattro%20%7C%20Hyprland-7aa2f7?labelColor=0b0f14)

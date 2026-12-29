@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Arch test dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git \
+            python \
+            nodejs \
+            imagemagick \
+            tesseract \
+            tesseract-data-eng \
+            zbar \
+            qrencode \
+            fontconfig \
+            ttf-jetbrains-mono-nerd
+
+      - name: Check Python syntax & manifest JSON
+        run: |
+          python3 -m py_compile scripts/*.py tests/*.py
+          python3 -c 'import json; d = json.load(open("manifest.json")); assert d["id"] and d["version"]'
+
+      - name: Run JavaScript logic tests
+        run: node tests/test_logic.mjs
+
+      - name: Run Python unit & OCR tests
+        run: |
+          python3 -m unittest -v \
+            tests/test_scripts.py \
+            tests/test_config.py \
+            tests/test_providers.py \
+            tests/test_ocr_langs.py \
+            tests/test_updater.py
