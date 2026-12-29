@@ -680,4 +680,64 @@ assert.equal(compare3[0].kind, "compare_regions")
 assert.equal(compare3[0].labelKey, "chip.compareMany")
 assert.equal(compare3[0].count, 3)
 
+// Auto-Foreign-Language & App-Context Smart Pills (#40)
+const esToEn = plain(sandbox.detectForeignLanguage(
+  "Esta configuración permite traducir el texto seleccionado para los usuarios.",
+  "English",
+  { hasSelection: true }
+))
+assert.equal(esToEn.detected, "spanish")
+assert.equal(esToEn.target, "English")
+assert.equal(
+  sandbox.detectForeignLanguage("Esta configuración permite traducir el texto seleccionado para los usuarios.", "Spanish", { hasSelection: true }),
+  null,
+  "must not offer Translate when text is already in target language"
+)
+const jpToEn = plain(sandbox.detectForeignLanguage("これはスクリーンショットのテストです", "English", { hasSelection: false }))
+assert.equal(jpToEn.detected, "japanese")
+
+const autoTrCtx = plain(sandbox.detectScreenContext({
+  words: [],
+  codes: [],
+  selectionRects: [],
+  selectedText: "Der Browser zeigt eine neue Einstellung für die Benutzer und das System.",
+  windowClass: "chromium",
+  targetLanguage: "English"
+}))
+assert.equal(autoTrCtx[0].kind, "auto_translate")
+assert.equal(autoTrCtx[0].targetLanguage, "English")
+
+const diffCtx = plain(sandbox.detectScreenContext({
+  words: [],
+  codes: [],
+  selectionRects: [],
+  selectedText: "diff --git a/main.py b/main.py\n@@ -10,4 +10,5 @@\n+return True",
+  windowClass: "ghostty",
+  windowTitle: "nvim main.py",
+  targetLanguage: "English"
+}))
+assert.equal(diffCtx[0].kind, "review_diff")
+
+const codeCtx = plain(sandbox.detectScreenContext({
+  words: [],
+  codes: [],
+  selectionRects: [],
+  selectedText: "export const compute = (items) => { if (items.length > 0) return items[0]; }",
+  windowClass: "zed",
+  windowTitle: "logic.ts",
+  targetLanguage: "English"
+}))
+assert.equal(codeCtx[0].kind, "review_code")
+
+const proseCtx = plain(sandbox.detectScreenContext({
+  words: [],
+  codes: [],
+  selectionRects: [],
+  selectedText: "Today is a sunny afternoon and the weather looks great for a walk.",
+  windowClass: "chromium",
+  windowTitle: "News",
+  targetLanguage: "English"
+}))
+assert.equal(proseCtx.length, 0, "regular prose in target language must surface zero smart pills")
+
 console.log("test_logic.mjs: ALL PASSED")

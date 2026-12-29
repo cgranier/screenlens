@@ -90,6 +90,14 @@ Item {
     }
     return null
   }
+  readonly property var activeTranslateAction: {
+    if ((!root.selectionRect && root.selectedText.length === 0) || !Array.isArray(root.contextActions)) return null
+    for (var i = 0; i < root.contextActions.length; i++) {
+      var act = root.contextActions[i]
+      if (act && act.kind === "auto_translate") return act
+    }
+    return null
+  }
   property string croppedUtilityText: ""
   property bool regionHasText: false
   property var localUtilityResult: null
@@ -395,13 +403,17 @@ Item {
   }
 
   function recomputeDetections() {
+    var targetLang = (root.userConfig && root.userConfig.translateLanguage)
+      ? String(root.userConfig.translateLanguage).trim()
+      : "English"
     root.contextActions = root.smartActionsEnabled ? Logic.detectScreenContext({
       words: root.ocrWords,
       codes: root.ocrCodes,
       selectionRects: root.selectionRects,
       selectedText: root.selectedText,
       windowClass: root.windowClass,
-      windowTitle: root.windowTitle
+      windowTitle: root.windowTitle,
+      targetLanguage: targetLang || "English"
     }) : []
 
     var hasTxt = root.selectedText.trim().length > 0
@@ -837,6 +849,9 @@ Item {
     if (action.kind === "compare_regions" && Number(action.count || 0) > 2) {
       return strings.t(action.labelKey).arg(Commons.I18n.formatNumber(Number(action.count)))
     }
+    if (action.kind === "auto_translate") {
+      return strings.t(action.labelKey).arg(String(action.targetLanguage || "English"))
+    }
     return strings.t(action.labelKey)
   }
 
@@ -857,10 +872,26 @@ Item {
         "Diagnose the error, stack trace, or failure shown here. Briefly explain the root cause and give the exact fix or command.",
         root.inferTask("")
       )
+    } else if (action.kind === "auto_translate") {
+      var lang = String(action.targetLanguage || (root.userConfig && root.userConfig.translateLanguage) || "English").trim() || "English"
+      root.submitPrompt(
+        "Translate the visible text here into " + lang + " naturally and accurately, preserving formatting where helpful.",
+        "translate"
+      )
     } else if (action.kind === "extract_table") {
       root.submitPrompt(
         "Extract the table shown here accurately. Present a concise Markdown table first, followed by a fenced ```csv code block with the exact same rows so it can be copied directly.",
         root.inferTask("")
+      )
+    } else if (action.kind === "review_diff") {
+      root.submitPrompt(
+        "Review the git diff shown here concisely. Flag any bugs, regressions, edge cases, or risky changes.",
+        "vision"
+      )
+    } else if (action.kind === "review_code") {
+      root.submitPrompt(
+        "Review the code shown here concisely for bugs, edge cases, and cleaner improvements.",
+        "vision"
       )
     }
   }
@@ -1929,6 +1960,16 @@ Item {
           iconText: root.activeCompareAction ? root.activeCompareAction.icon : "󱒒"
           selected: true
           onClicked: if (root.activeCompareAction) root.runContextAction(root.activeCompareAction)
+        }
+
+        Ui.Button {
+          foreground: root.fgColor
+          accent: root.controlAccent
+          visible: !!root.activeTranslateAction
+          text: root.activeTranslateAction ? root.contextActionLabel(root.activeTranslateAction) : ""
+          iconText: "󰗊"
+          selected: true
+          onClicked: if (root.activeTranslateAction) root.runContextAction(root.activeTranslateAction)
         }
 
         Ui.Button {

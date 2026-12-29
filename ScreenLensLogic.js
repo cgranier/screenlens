@@ -701,6 +701,140 @@ function detectTableLayout(words, opts) {
   return false
 }
 
+function _canonicalLanguageName(lang) {
+  var s = String(lang || "").trim().toLowerCase()
+  if (!s) return "english"
+  if (/^(en|eng|english|ingl[eé]s|anglais|englisch)/.test(s)) return "english"
+  if (/^(es|spa|spanish|espa[nñ]ol|espagnol|spanisch)/.test(s)) return "spanish"
+  if (/^(fr|fra|french|fran[cç]ais|franc[eé]s|franz[oö]sisch)/.test(s)) return "french"
+  if (/^(de|deu|german|deutsch|alem[aá]n|allemand)/.test(s)) return "german"
+  if (/^(pt|por|portuguese|portugu[eê]s|portugais|portugiesisch)/.test(s)) return "portuguese"
+  if (/^(it|ita|italian|italiano|italien|italienisch)/.test(s)) return "italian"
+  if (/^(ja|jpn|japanese|japon[eé]s|japonais|japanisch)/.test(s)) return "japanese"
+  if (/^(zh|chi|chinese|chino|chinois|chinesisch)/.test(s)) return "chinese"
+  if (/^(ko|kor|korean|coreano|cor[eé]en|koreanisch)/.test(s)) return "korean"
+  if (/^(ru|rus|russian|ruso|russe|russisch)/.test(s)) return "russian"
+  if (/^(ar|ara|arabic|[aá]rabe|arabe|arabisch)/.test(s)) return "arabic"
+  return s
+}
+
+// High-precision 0 ms local language detector for auto-surfacing Translate pills
+// when on-screen text differs from the user's configured target language.
+function detectForeignLanguage(text, targetLanguage, opts) {
+  var src = String(text || "").trim()
+  if (src.length < 6) return null
+  var o = opts || ({})
+  var hasSelection = Boolean(o.hasSelection)
+  var targetRaw = String(targetLanguage || "English").trim() || "English"
+  var targetCanon = _canonicalLanguageName(targetRaw)
+
+  // 1. Non-Latin scripts (very high precision even on full-screen OCR)
+  var kana = (src.match(/[\u3040-\u30ff]/g) || []).length
+  var hangul = (src.match(/[\uac00-\ud7af]/g) || []).length
+  var cjk = (src.match(/[\u4e00-\u9fff]/g) || []).length
+  var cyrillic = (src.match(/[\u0400-\u04ff]/g) || []).length
+  var arabic = (src.match(/[\u0600-\u06ff]/g) || []).length
+
+  var detected = ""
+  if (kana >= 4) detected = "japanese"
+  else if (hangul >= 4) detected = "korean"
+  else if (cjk >= 6) detected = "chinese"
+  else if (cyrillic >= 6) detected = "russian"
+  else if (arabic >= 6) detected = "arabic"
+
+  // 2. Latin-script languages (require selection or substantial text to avoid UI chrome false positives)
+  if (!detected && (hasSelection || src.length >= 60)) {
+    var words = src.toLowerCase().match(/[a-zà-öø-ÿ]{2,}/g) || []
+    if (words.length >= 4) {
+      var stops = {
+        english: { the: 2, and: 2, that: 2, with: 2, this: 2, from: 2, have: 2, are: 1, for: 1, not: 1, you: 1, your: 2, will: 2, would: 2, should: 2 },
+        spanish: { que: 2, los: 2, las: 2, una: 2, por: 2, para: 2, con: 2, del: 2, como: 2, pero: 2, este: 2, esta: 2, está: 3, también: 3, porque: 3, sobre: 2, donde: 2, muy: 2 },
+        french:  { les: 2, des: 2, une: 2, pour: 2, dans: 2, que: 1, qui: 2, avec: 2, est: 2, sont: 2, cette: 3, mais: 2, vous: 2, nous: 2, plus: 2, être: 3, très: 3, aussi: 2 },
+        german:  { der: 2, die: 2, das: 2, und: 3, ist: 2, nicht: 3, mit: 2, ein: 2, eine: 2, auf: 2, für: 3, von: 2, den: 2, dem: 2, sich: 3, werden: 3, auch: 3, oder: 3 },
+        portuguese: { que: 1, não: 3, para: 2, com: 2, uma: 2, por: 2, dos: 2, das: 2, como: 2, mais: 2, mas: 2, está: 3, são: 3, também: 3, você: 3, muito: 2, isso: 2 },
+        italian: { che: 2, gli: 2, della: 3, delle: 3, sono: 2, per: 2, con: 2, una: 2, questo: 3, questa: 3, anche: 3, perché: 3, essere: 3, come: 2, tutto: 2 }
+      }
+      var scores = { english: 0, spanish: 0, french: 0, german: 0, portuguese: 0, italian: 0 }
+      for (var i = 0; i < words.length; i++) {
+        var wd = words[i]
+        for (var lang in stops) {
+          if (Object.prototype.hasOwnProperty.call(stops[lang], wd)) {
+            scores[lang] += stops[lang][wd]
+          }
+        }
+      }
+      // Distinctive diacritic boosts
+      if (/[ñ¿¡]/i.test(src)) scores.spanish += 4
+      if (/[ßäöü]/i.test(src)) scores.german += 4
+      if (/[œçêèù]/i.test(src)) scores.french += 3
+      if (/[ãõç]/i.test(src)) scores.portuguese += 4
+
+      var bestLang = ""
+      var bestScore = 0
+      var secondScore = 0
+      for (var lg in scores) {
+        if (scores[lg] > bestScore) {
+          secondScore = bestScore
+          bestScore = scores[lg]
+          bestLang = lg
+        } else if (scores[lg] > secondScore) {
+          secondScore = scores[lg]
+        }
+      }
+      if (bestScore >= 5 && bestScore >= secondScore + 2) {
+        detected = bestLang
+      }
+    }
+  }
+
+  if (!detected || detected === targetCanon) return null
+  return { detected: detected, target: targetRaw }
+}
+
+// Detects high-confidence developer/app-specific contexts (git diffs or code
+// selections inside IDEs/terminals) while staying invisible on regular prose.
+function detectAppContextAction(text, windowClass, windowTitle, hasSelection) {
+  var src = String(text || "").trim()
+  if (src.length < 20) return null
+
+  var win = (String(windowClass || "") + " " + String(windowTitle || "")).toLowerCase()
+  var isDevApp = /ghostty|alacritty|kitty|foot|wezterm|konsole|xterm|code|cursor|zed|nvim|vim|jetbrains|idea|pycharm|helix|sublime|github|gitlab/.test(win)
+  if (!isDevApp) return null
+
+  // 1. Explicit git diff / pull request patch markers
+  if (/(?:^|\s)(?:diff --git|@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@|\+\+\+ b\/|--- a\/)/.test(src)) {
+    return {
+      kind: "review_diff",
+      icon: "󰊢",
+      labelKey: "chip.reviewDiff",
+      payload: ""
+    }
+  }
+
+  // 2. Selected code snippet in an IDE or terminal
+  if (hasSelection && src.length >= 25) {
+    var codeHits = 0
+    var codePatterns = [
+      /\b(?:function|const|let|var|class|interface|struct|impl|pub\s+fn|fn|def|async|await|import|export|return)\b/,
+      /=>|::|->|\{\s*$|\}\s*$|;\s*$/m,
+      /\b(?:if|for|while|switch|match)\s*\(/
+    ]
+    for (var i = 0; i < codePatterns.length; i++) {
+      if (codePatterns[i].test(src)) codeHits++
+    }
+    if (codeHits >= 2) {
+      return {
+        kind: "review_code",
+        icon: "󰅴",
+        labelKey: "chip.reviewCode",
+        payload: ""
+      }
+    }
+  }
+
+  return null
+}
+
 // Analyzes active OCR words, decoded QR/barcodes, selection bounds, and window
 // metadata locally (0 ms) and returns up to 2 prioritized smart quick actions.
 function detectScreenContext(opts) {
@@ -792,7 +926,22 @@ function detectScreenContext(opts) {
     })
   }
 
-  // 4. Tabular data (aligned multi-column OCR word grid).
+  // 4. Auto-foreign-language detection -> Translate -> <targetLanguage> (#40).
+  var hasSelection = rects.length > 0 || selectedText.length > 0
+  if (actions.length < 2) {
+    var foreign = detectForeignLanguage(activeText, o.targetLanguage, { hasSelection: hasSelection })
+    if (foreign) {
+      actions.push({
+        kind: "auto_translate",
+        icon: "󰗊",
+        labelKey: "chip.translateTo",
+        targetLanguage: foreign.target,
+        payload: foreign.target
+      })
+    }
+  }
+
+  // 5. Tabular data (aligned multi-column OCR word grid).
   if (actions.length < 2 && detectTableLayout(activeWords, { hasSelection: rects.length > 0 })) {
     actions.push({
       kind: "extract_table",
@@ -800,6 +949,12 @@ function detectScreenContext(opts) {
       labelKey: "chip.extractTable",
       payload: ""
     })
+  }
+
+  // 6. App-context smart pill (git diff / code review in IDEs & terminals) (#40).
+  if (actions.length < 2) {
+    var appAct = detectAppContextAction(activeText, o.windowClass, o.windowTitle, hasSelection)
+    if (appAct) actions.push(appAct)
   }
 
   return actions.slice(0, 2)
