@@ -411,6 +411,7 @@ Ui.Panel {
     var p = provs[provId] || ({})
     if (provId === "ollama") return String(p.host || "http://127.0.0.1:11434")
     if (provId === "agent") return String(p.cli || "default")
+    if (p.secretRefLabel) return String(p.secretRefLabel)
     if (p.hasKey) return strings.t("settings.keySet") + (p.maskedKey ? (" " + p.maskedKey) : "")
     if (p.hasEnvKey) return strings.t("settings.keyEnv") + (p.maskedKey ? (" " + p.maskedKey) : "")
     return strings.t("settings.keyUnset")

@@ -22,7 +22,7 @@ _SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from config import CONFIG_PATH, DEFAULT_CONFIG, load_config as load_v2_config
+from config import CONFIG_PATH, DEFAULT_CONFIG, load_config as load_v2_config, resolve_secret_value
 
 MAX_RESPONSE_CHARS = 65536
 MAX_HISTORY_TURNS = 10
@@ -1022,7 +1022,7 @@ def main() -> int:
             return 0
 
         if provider == "gemini":
-            api_key = resolved.get("apiKey") or ""
+            api_key = resolve_secret_value(resolved.get("apiKey") or "")
             if not api_key:
                 raise RuntimeError("Missing Gemini API key (set GEMINI_API_KEY or ~/.config/omarchy/screenlens.json)")
             emit({"type": "meta", "provider": "gemini", "model": model, "croppedPath": saved_path, "webSearch": web_search})
@@ -1042,7 +1042,7 @@ def main() -> int:
             return 0
 
         if provider == "anthropic":
-            api_key = resolved.get("apiKey") or ""
+            api_key = resolve_secret_value(resolved.get("apiKey") or "")
             if not api_key:
                 raise RuntimeError("Missing Anthropic API key (set ANTHROPIC_API_KEY or ~/.config/omarchy/screenlens.json)")
             emit({"type": "meta", "provider": "anthropic", "model": model, "croppedPath": saved_path, "webSearch": web_search})
@@ -1066,7 +1066,7 @@ def main() -> int:
             return 0
 
         if provider == "openai":
-            api_key = resolved.get("apiKey") or ""
+            api_key = resolve_secret_value(resolved.get("apiKey") or "")
             if not api_key:
                 raise RuntimeError("Missing OpenAI API key (set OPENAI_API_KEY or ~/.config/omarchy/screenlens.json)")
             emit({"type": "meta", "provider": "openai", "model": model, "croppedPath": saved_path, "webSearch": web_search})

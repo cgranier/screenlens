@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 CONFIG_PATH = os.path.expanduser("~/.config/omarchy/screenlens.json")
 BINDINGS_PATH = os.path.expanduser("~/.config/hypr/bindings.lua")
@@ -400,10 +401,117 @@ def save_config(cfg: dict, path: str = CONFIG_PATH) -> dict:
     return normalized
 
 
+def describe_secret_ref(value: str) -> dict:
+    """Inspect whether a configured apiKey value is a secret-manager reference."""
+    raw = str(value or "").strip()
+    if raw.startswith("op://"):
+        return {"isRef": True, "scheme": "op", "label": "1Password (op://…)"}
+    if raw.startswith("pass://"):
+        return {"isRef": True, "scheme": "pass", "label": "pass (pass://…)"}
+    if raw.startswith("secret-tool://"):
+        return {"isRef": True, "scheme": "secret-tool", "label": "Secret Service"}
+    return {"isRef": False, "scheme": "", "label": ""}
+
+
+def resolve_secret_value(value: str, timeout: float = 10.0) -> str:
+    """Resolve plaintext API keys or op://, pass://, secret-tool:// references in memory only."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if any(ord(ch) < 32 for ch in raw):
+        raise ValueError("API key / secret reference contains invalid control characters")
+
+    if raw.startswith("op://"):
+        if any(ch.isspace() for ch in raw):
+            raise ValueError("1Password op:// reference must not contain whitespace")
+        body = raw[5:]
+        if not body or body.startswith("-") or "/" not in body:
+            raise ValueError("Invalid 1Password reference (expected op://Vault/Item/field)")
+        op_bin = shutil.which("op")
+        if not op_bin:
+            raise RuntimeError("1Password CLI ('op') is not installed on PATH")
+        try:
+            proc = subprocess.run(
+                [op_bin, "read", "--no-newline", raw],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("1Password CLI timed out reading secret reference") from exc
+        if proc.returncode != 0:
+            err = (proc.stderr or "").strip().splitlines()
+            detail = err[-1][:140] if err else f"exit {proc.returncode}"
+            raise RuntimeError(f"1Password CLI failed: {detail}")
+        resolved = (proc.stdout or "").strip()
+        if not resolved:
+            raise RuntimeError("1Password reference returned an empty secret")
+        return resolved
+
+    if raw.startswith("pass://"):
+        entry = raw[7:].strip()
+        if not entry or entry.startswith(("/", "-")) or ".." in entry.split("/") or any(ch.isspace() for ch in entry):
+            raise ValueError("Invalid pass:// reference (expected pass://path/to/key)")
+        pass_bin = shutil.which("pass")
+        if not pass_bin:
+            raise RuntimeError("Password store CLI ('pass') is not installed on PATH")
+        try:
+            proc = subprocess.run(
+                [pass_bin, "show", "--", entry],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("pass CLI timed out reading secret reference") from exc
+        if proc.returncode != 0:
+            err = (proc.stderr or "").strip().splitlines()
+            detail = err[-1][:140] if err else f"exit {proc.returncode}"
+            raise RuntimeError(f"pass CLI failed: {detail}")
+        lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+        if not lines:
+            raise RuntimeError("pass entry is empty")
+        return lines[0]
+
+    if raw.startswith("secret-tool://"):
+        query = raw[len("secret-tool://"):].strip()
+        pairs = urllib.parse.parse_qsl(query, keep_blank_values=False)
+        if not pairs:
+            raise ValueError("Invalid secret-tool:// reference (expected secret-tool://key=value&...)")
+        argv_pairs: list[str] = []
+        for k, v in pairs:
+            if not k or k.startswith("-") or not v:
+                raise ValueError("Invalid key/value pair in secret-tool:// reference")
+            argv_pairs.extend([k, v])
+        st_bin = shutil.which("secret-tool")
+        if not st_bin:
+            raise RuntimeError("Secret Service CLI ('secret-tool') is not installed on PATH")
+        try:
+            proc = subprocess.run(
+                [st_bin, "lookup", *argv_pairs],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("secret-tool timed out looking up secret") from exc
+        if proc.returncode != 0:
+            raise RuntimeError("secret-tool found no matching secret")
+        resolved = (proc.stdout or "").strip()
+        if not resolved:
+            raise RuntimeError("secret-tool returned an empty secret")
+        return resolved
+
+    return raw
+
+
 def mask_secret(value: str) -> str:
     s = str(value or "").strip()
     if not s:
         return ""
+    ref = describe_secret_ref(s)
+    if ref["isRef"]:
+        return ref["label"]
     if len(s) <= 6:
         return "••••"
     return f"••••{s[-4:]}"
@@ -414,12 +522,16 @@ def redact_config(cfg: dict, env: dict | None = None) -> dict:
     out = copy.deepcopy(cfg)
     for prov_id, prov in out.get("providers", {}).items():
         if isinstance(prov, dict) and "apiKey" in prov:
-            raw = str(prov.get("apiKey") or "")
+            raw = str(prov.get("apiKey") or "").strip()
             env_vars = PROVIDER_CATALOG.get(prov_id, {}).get("envVars", [])
             env_key = next((str(env_map.get(v) or "").strip() for v in env_vars if str(env_map.get(v) or "").strip()), "")
-            prov["hasKey"] = bool(raw.strip())
+            effective_raw = raw or env_key
+            ref_info = describe_secret_ref(effective_raw)
+            prov["hasKey"] = bool(raw)
             prov["hasEnvKey"] = bool(env_key)
-            prov["maskedKey"] = mask_secret(raw) if raw.strip() else mask_secret(env_key)
+            prov["secretRefScheme"] = ref_info["scheme"]
+            prov["secretRefLabel"] = ref_info["label"]
+            prov["maskedKey"] = mask_secret(effective_raw)
             prov["apiKey"] = ""
     return out
 

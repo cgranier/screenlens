@@ -6,6 +6,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 spec = importlib.util.spec_from_file_location("config", os.path.join(ROOT_DIR, "scripts/config.py"))
@@ -374,6 +375,55 @@ class ConfigBackendTests(unittest.TestCase):
                 text = f.read()
             self.assertIn('o.rebind("SUPER + ALT + A"', text)
             self.assertIn('o.bind("SUPER + ALT + V"', text)
+
+    def test_secret_reference_redaction_and_resolution(self):
+        cfg = config_mod.normalize_config({
+            "providers": {
+                "gemini": {"apiKey": "op://Private/Gemini/credential"},
+                "anthropic": {"apiKey": "pass://ai/anthropic"},
+                "openai": {"apiKey": "secret-tool://service=screenlens&provider=openai"},
+            }
+        })
+        red = config_mod.redact_config(cfg, env={})
+        self.assertEqual(red["providers"]["gemini"]["secretRefScheme"], "op")
+        self.assertEqual(red["providers"]["gemini"]["secretRefLabel"], "1Password (op://…)")
+        self.assertEqual(red["providers"]["gemini"]["maskedKey"], "1Password (op://…)")
+        self.assertEqual(red["providers"]["gemini"]["apiKey"], "")
+        self.assertTrue(red["providers"]["gemini"]["hasKey"])
+        self.assertEqual(red["providers"]["anthropic"]["secretRefLabel"], "pass (pass://…)")
+        self.assertEqual(red["providers"]["openai"]["secretRefLabel"], "Secret Service")
+
+        # Plaintext passthrough remains unchanged
+        self.assertEqual(config_mod.resolve_secret_value("sk-plain-1234"), "sk-plain-1234")
+
+        # op:// resolution uses strict argv (never shell)
+        fake_ok = mock.Mock(returncode=0, stdout="sk-from-1password\n", stderr="")
+        with mock.patch("shutil.which", return_value="/usr/bin/op"), mock.patch("subprocess.run", return_value=fake_ok) as m_run:
+            self.assertEqual(config_mod.resolve_secret_value("op://Private/Gemini/credential"), "sk-from-1password")
+            m_run.assert_called_once()
+            self.assertEqual(m_run.call_args[0][0], ["/usr/bin/op", "read", "--no-newline", "op://Private/Gemini/credential"])
+
+        # pass:// resolution returns first non-empty line and blocks traversal
+        fake_pass = mock.Mock(returncode=0, stdout="sk-from-pass\nuser: carlos\n", stderr="")
+        with mock.patch("shutil.which", return_value="/usr/bin/pass"), mock.patch("subprocess.run", return_value=fake_pass) as m_run:
+            self.assertEqual(config_mod.resolve_secret_value("pass://ai/anthropic"), "sk-from-pass")
+            self.assertEqual(m_run.call_args[0][0], ["/usr/bin/pass", "show", "--", "ai/anthropic"])
+        with self.assertRaises(ValueError):
+            config_mod.resolve_secret_value("pass://../etc/passwd")
+        with self.assertRaises(ValueError):
+            config_mod.resolve_secret_value("op://bad ref with spaces")
+
+        # secret-tool:// resolution passes flat k/v argv pairs
+        fake_st = mock.Mock(returncode=0, stdout="sk-from-keyring\n", stderr="")
+        with mock.patch("shutil.which", return_value="/usr/bin/secret-tool"), mock.patch("subprocess.run", return_value=fake_st) as m_run:
+            self.assertEqual(
+                config_mod.resolve_secret_value("secret-tool://service=screenlens&provider=openai"),
+                "sk-from-keyring",
+            )
+            self.assertEqual(
+                m_run.call_args[0][0],
+                ["/usr/bin/secret-tool", "lookup", "service", "screenlens", "provider", "openai"],
+            )
 
 
 if __name__ == "__main__":

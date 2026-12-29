@@ -128,7 +128,10 @@ Bar widget: **Left-click** opens Settings (`c` captures, `v` launches Voice Ask)
 
 ## Privacy & Security
 
-- **Local-only secret storage:** API keys saved in Settings are stored exclusively in `~/.config/omarchy/screenlens.json` with `0600` (owner-only) permissions—never in `~/.config/omarchy/shell.json` and never passed in command-line arguments. Environment variables (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OLLAMA_HOST`) are also auto-detected.
+- **Local-only secret storage & secret-manager references:** API keys saved in Settings are stored exclusively in `~/.config/omarchy/screenlens.json` with `0600` (owner-only) permissions—never in `~/.config/omarchy/shell.json` and never passed in command-line arguments. Environment variables (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OLLAMA_HOST`) are auto-detected, and you can paste secret-manager references directly into Settings → Providers so plaintext keys never touch disk:
+  - **1Password CLI:** `op://Private/Gemini/credential` (requires `op`)
+  - **pass:** `pass://ai/openai-api-key` (requires `pass`)
+  - **Secret Service:** `secret-tool://service=screenlens&provider=anthropic` (requires `secret-tool`)
 - **Zero persistent capture or chat storage:** ScreenLens never saves screenshots or conversation history to disk. Pinned notes and `Ctrl+Z` undo live strictly in RAM for your current session and vanish on unpin or logout; ephemeral `/tmp` captures are deleted immediately on overlay close (retained only when handing off to a coding agent).
 - **Pre-send secret warning & 1-click Auto-Redact:** Local OCR automatically scans the active capture scope for API keys, tokens, `.env` secrets, full multi-line PEM private key blocks, and Luhn-valid payment cards. When spotted, a quiet guardrail pill appears on the prompt bar; one click blacks out those exact regions on the outbound screenshot and scrubs matched secrets from outbound text before anything leaves your machine—including during **Continue in Agent** handoffs.
 - **No telemetry:** Screenshots and prompts are sent only to the AI provider or local CLI you explicitly choose.

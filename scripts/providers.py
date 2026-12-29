@@ -17,7 +17,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from ask import validate_ollama_host
-from config import CONFIG_PATH, PROVIDER_CATALOG, load_config
+from config import CONFIG_PATH, PROVIDER_CATALOG, load_config, resolve_secret_value
 
 HTTP_TIMEOUT = 10
 MAX_MODELS = 40
@@ -38,17 +38,19 @@ def dedupe_preserve(items: list[str]) -> list[str]:
     return out
 
 
-def effective_key(cfg: dict, provider: str, env: dict | None = None) -> str:
+def effective_key(cfg: dict, provider: str, env: dict | None = None, resolve: bool = True) -> str:
     env_map = os.environ if env is None else env
     prov = (cfg.get("providers") or {}).get(provider) or {}
-    saved = str(prov.get("apiKey") or "").strip()
-    if saved:
-        return saved
-    for var in PROVIDER_CATALOG.get(provider, {}).get("envVars", []):
-        val = str(env_map.get(var) or "").strip()
-        if val:
-            return val
-    return ""
+    raw = str(prov.get("apiKey") or "").strip()
+    if not raw:
+        for var in PROVIDER_CATALOG.get(provider, {}).get("envVars", []):
+            val = str(env_map.get(var) or "").strip()
+            if val:
+                raw = val
+                break
+    if not raw:
+        return ""
+    return resolve_secret_value(raw) if resolve else raw
 
 
 def fetch_json(url: str, headers: dict | None = None, body: dict | None = None) -> dict:

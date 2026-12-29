@@ -151,7 +151,7 @@
   "settings.refreshModels": "Atualizar lista de modelos",
   "settings.customModelPlaceholder": "Ou digite um ID de modelo personalizado...",
   "settings.apiKeyLabel": "Chave API (salva em 0600 screenlens.json)",
-  "settings.apiKeyPlaceholder": "Cole a chave API...",
+  "settings.apiKeyPlaceholder": "Cole a chave API ou ref. op:// / pass://...",
   "settings.apiKeySavedPlaceholder": "%1 (salva — cole outra para substituir)",
   "settings.save": "Salvar",
   "settings.clear": "Limpar",

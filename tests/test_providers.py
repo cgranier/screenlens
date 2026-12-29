@@ -110,6 +110,15 @@ class ProviderToolsTests(unittest.TestCase):
         claude_offline = providers_mod.discover_models("agent", {}, live=False, cli_override="claude")
         self.assertIn("haiku", claude_offline["models"])
 
+    def test_provider_resolves_secret_reference_at_request_time(self):
+        cfg = {"providers": {"openai": {"apiKey": "op://Private/OpenAI/key", "model": "gpt-4.1-mini"}}}
+        with mock.patch.object(providers_mod, "resolve_secret_value", return_value="sk-resolved-live") as m_res, \
+             mock.patch.object(providers_mod, "fetch_json", return_value={"id": "gpt-4.1-mini"}) as m_fetch:
+            res = providers_mod.test_provider("openai", cfg, env={})
+            self.assertTrue(res["ok"])
+            m_res.assert_called_once_with("op://Private/OpenAI/key")
+            self.assertEqual(m_fetch.call_args[1]["headers"]["Authorization"], "Bearer sk-resolved-live")
+
 
 if __name__ == "__main__":
     unittest.main()

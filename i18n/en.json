@@ -151,7 +151,7 @@
   "settings.refreshModels": "Refresh model list",
   "settings.customModelPlaceholder": "Or enter custom model ID...",
   "settings.apiKeyLabel": "API Key (stored in 0600 screenlens.json)",
-  "settings.apiKeyPlaceholder": "Paste API key...",
+  "settings.apiKeyPlaceholder": "Paste API key or op:// / pass:// ref...",
   "settings.apiKeySavedPlaceholder": "%1 (saved — paste new key to replace)",
   "settings.save": "Save",
   "settings.clear": "Clear",
