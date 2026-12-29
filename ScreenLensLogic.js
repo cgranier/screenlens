@@ -1253,7 +1253,7 @@ function dedupeLateVoicePaste(currentText, expectedAfterInsert, transcript) {
 
 // Safely parses a JSON summon payload passed to ScreenLens.open(payloadJson).
 function parseLaunchPayload(payloadJson) {
-  var out = { voice: false, autoSubmit: null, mode: "", autoCopy: false, continueFile: "", restoreFile: "" }
+  var out = { voice: false, autoSubmit: null, mode: "", autoCopy: false, autoPaste: false, continueFile: "", restoreFile: "" }
   if (!payloadJson) return out
   var obj = null
   if (typeof payloadJson === "object") {
@@ -1278,6 +1278,9 @@ function parseLaunchPayload(payloadJson) {
   }
   if (obj.autoCopy === true) {
     out.autoCopy = true
+  }
+  if (obj.autoPaste === true) {
+    out.autoPaste = true
   }
   var ipcPathRe = /^\/tmp\/omarchy-screenlens-ipc-[0-9]+-[0-9]+-[A-Za-z0-9]{8,16}\.json$/
   if (typeof obj.continueFile === "string" && ipcPathRe.test(obj.continueFile.trim())) {

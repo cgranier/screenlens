@@ -32,6 +32,7 @@ Item {
   property string mode: "lasso"
   property string launchModeOverride: ""
   property bool autoCopyOnRelease: false
+  property bool autoPasteOnRelease: false
   readonly property bool isRegionMode: mode === "lasso" || mode === "box"
   property var lassoPoints: []
   property var lassoPathPoints: [] // Array of Qt.point() for PathPolyline
@@ -152,6 +153,7 @@ Item {
   property string pendingHandoffJson: ""
   property bool extractCancelled: false
   property bool extractCloseAfter: false
+  property bool extractPasteAfter: false
   property var pendingExtractCommand: null
 
   // User config loaded from 0600 ~/.config/omarchy/screenlens.json on open
@@ -227,6 +229,7 @@ Item {
       root.mode = launch.mode
     }
     root.autoCopyOnRelease = launch.autoCopy
+    root.autoPasteOnRelease = launch.autoPaste
     root.pendingContinueFile = launch.continueFile
     root.pendingRestoreFile = launch.restoreFile
     root.voiceLaunchPending = launch.voice
@@ -304,7 +307,9 @@ Item {
     root.mode = "lasso"
     root.launchModeOverride = ""
     root.autoCopyOnRelease = false
+    root.autoPasteOnRelease = false
     root.extractCloseAfter = false
+    root.extractPasteAfter = false
     root.lassoPoints = []
     root.lassoPathPoints = []
     root.boxStartPoint = null
@@ -896,18 +901,21 @@ Item {
     }
   }
 
-  function extractAndCopyText(closeAfter) {
-    var shouldClose = closeAfter === true
+  function extractAndCopyText(closeAfter, pasteAfter) {
+    var shouldClose = closeAfter === true || pasteAfter === true
+    var shouldPaste = pasteAfter === true
     // Explicit Text-mode highlight already has the selected string ready.
     if (root.selectedText.trim().length > 0 && !root.selectionRect) {
-      if (shouldClose) root.copyTextAndClose(root.selectedText)
+      if (shouldPaste) root.pasteTextAndClose(root.selectedText)
+      else if (shouldClose) root.copyTextAndClose(root.selectedText)
       else root.copyText(root.selectedText)
       return
     }
-    // Always run full-resolution enhanced cropped OCR (dark-mode auto-negate + 2x upscale)
-    // for region/full-screen text extraction instead of reusing downscaled background TSV words.
+    // Always run full-resolution enhanced cropped OCR for region/full-screen text extraction
+    // instead of reusing downscaled background TSV words.
     if (!root.screenshotPath) return
     root.extractCloseAfter = shouldClose
+    root.extractPasteAfter = shouldPaste
     root.toastMessage = strings.t("status.extractingText")
     toastTimer.stop()
     var args = ["/usr/bin/python3", root.pluginDir + "/scripts/ocr.py", root.screenshotPath, "--text-only"]
@@ -955,6 +963,33 @@ Item {
     Quickshell.execDetached(["wl-copy", "--", s.slice(0, 65536)])
     root.notifyCopied()
     root.dismiss()
+  }
+
+  function pasteTextAndClose(text) {
+    var s = String(text || "")
+    if (!s) return
+    Quickshell.execDetached([
+      "/usr/bin/python3",
+      root.pluginDir + "/scripts/actions.py",
+      "paste-text",
+      s.slice(0, 65536)
+    ])
+    root.dismiss()
+  }
+
+  function pasteContextOrAnswer() {
+    if (root.selectedText) {
+      root.pasteTextAndClose(root.selectedText)
+      return
+    }
+    var ans = root.latestAssistantText()
+    if (ans) {
+      root.pasteTextAndClose(ans)
+      return
+    }
+    if (root.selectionRect) {
+      root.extractAndCopyText(true, true)
+    }
   }
 
   function copySelectedImage(closeAfter) {
@@ -1299,16 +1334,21 @@ Item {
         }
         if (extracted) {
           var closeAfter = root.extractCloseAfter
+          var pasteAfter = root.extractPasteAfter
           root.extractCloseAfter = false
+          root.extractPasteAfter = false
           root.selectedText = extracted
           root.recomputeDetections()
-          if (closeAfter) root.copyTextAndClose(extracted)
+          if (pasteAfter) root.pasteTextAndClose(extracted)
+          else if (closeAfter) root.copyTextAndClose(extracted)
           else root.copyText(extracted)
         } else if (res && !res.ok && res.error) {
           root.extractCloseAfter = false
+          root.extractPasteAfter = false
           root.showToast(String(res.error))
         } else {
           root.extractCloseAfter = false
+          root.extractPasteAfter = false
           root.showToast(strings.t("status.noTextFound"))
         }
       }
@@ -1680,6 +1720,10 @@ Item {
           root.probeCroppedUtility()
         } else if (root.mode === "text") {
           root.recomputeDetections()
+          if (root.autoPasteOnRelease && root.selectedText.trim().length > 0) {
+            root.pasteTextAndClose(root.selectedText)
+            return
+          }
           if (root.autoCopyOnRelease && root.selectedText.trim().length > 0) {
             root.copyTextAndClose(root.selectedText)
             return
@@ -2013,6 +2057,15 @@ Item {
             else if (root.regionHasText) root.extractAndCopyText(true)
             else root.copySelectedImage(true)
           }
+        }
+
+        Ui.Button {
+          foreground: root.fgColor
+          accent: root.controlAccent
+          visible: root.selectedText.length > 0 && !root.selectionRect
+          iconText: "󰆒"
+          tooltipText: strings.t("action.pasteAndCloseTooltip")
+          onClicked: root.pasteTextAndClose(root.selectedText)
         }
 
         Ui.Button {
@@ -2420,6 +2473,16 @@ Item {
                 fontSize: Style.font.bodySmall
                 tooltipText: strings.t("action.copyAndCloseTooltip")
                 onClicked: root.copyTextAndClose(root.latestAssistantText())
+              }
+
+              Ui.Button {
+                foreground: root.fgColor
+                accent: root.controlAccent
+                visible: root.latestAssistantText().length > 0
+                iconText: "󰆒"
+                fontSize: Style.font.bodySmall
+                tooltipText: strings.t("action.pasteAndCloseTooltip")
+                onClicked: root.pasteTextAndClose(root.latestAssistantText())
               }
 
               Ui.Button {
@@ -3242,6 +3305,10 @@ Item {
                 } else if ((event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)
                     && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
                   root.handoffToAgent()
+                  event.accepted = true
+                } else if ((event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)
+                    && event.key === Qt.Key_V) {
+                  root.pasteContextOrAnswer()
                   event.accepted = true
                 } else if ((event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)
                     && event.key === Qt.Key_C && !promptField.selectedText) {

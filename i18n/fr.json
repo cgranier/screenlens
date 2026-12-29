@@ -71,6 +71,7 @@
   "action.textAndClose": "Texte et fermer",
   "action.imageAndClose": "Image et fermer",
   "action.copyAndCloseTooltip": "Copier dans le presse-papiers et fermer (Ctrl+Shift+C)",
+  "action.pasteAndCloseTooltip": "Copier, fermer et coller dans la fenêtre précédente (Ctrl+Shift+V)",
   "action.clickToCopy": "Cliquer pour copier",
   "action.shiftClickCopyClose": "Cliquer pour copier · Shift+clic pour copier et fermer",
   "action.askSelection": "Demander à l'IA",

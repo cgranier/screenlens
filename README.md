@@ -122,6 +122,7 @@ Then optionally delete:
 | `Alt + 5..6` | Trigger detected Smart Context Action (QR / Diagnose / Extract Table) |
 | `Ctrl + C` | Copy selected text, latest answer, or cropped region |
 | `Ctrl + Shift + C` | **Copy & Close** — copy selected text, answer, or crop and dismiss overlay |
+| `Ctrl + Shift + V` | **Paste & Close** — copy answer or text, dismiss overlay, and paste directly into the previous window |
 | `Ctrl + Shift + Enter` | Hand off screenshot + text + chat to your coding agent |
 | `Esc` | Stop voice / cancel streaming / clear selection / dismiss |
 

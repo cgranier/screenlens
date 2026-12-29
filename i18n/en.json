@@ -71,6 +71,7 @@
   "action.textAndClose": "Text & Close",
   "action.imageAndClose": "Image & Close",
   "action.copyAndCloseTooltip": "Copy to clipboard and close overlay (Ctrl+Shift+C)",
+  "action.pasteAndCloseTooltip": "Copy, close overlay, and paste into previous window (Ctrl+Shift+V)",
   "action.clickToCopy": "Click to copy",
   "action.shiftClickCopyClose": "Click to copy · Shift+click to copy & close",
   "action.askSelection": "Ask AI",

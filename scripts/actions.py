@@ -234,6 +234,49 @@ def copy_text_from_file(path: str) -> int:
     return proc.returncode
 
 
+def build_paste_command(has_hyprctl: bool | None = None, has_wtype: bool | None = None) -> list[str] | None:
+    """Choose the safest universal Wayland paste command (Omarchy universal_paste -> wtype Shift+Insert)."""
+    use_hypr = bool(shutil.which("hyprctl")) if has_hyprctl is None else has_hyprctl
+    use_wtype = bool(shutil.which("wtype")) if has_wtype is None else has_wtype
+    if use_hypr:
+        return ["hyprctl", "dispatch", "o.universal_paste"]
+    if use_wtype:
+        return ["wtype", "-M", "shift", "-k", "Insert", "-m", "shift"]
+    return None
+
+
+def paste_text_after_dismiss(text: str, delay_ms: int = 180, dry_run: bool = False) -> dict | int:
+    """Copy text to Wayland clipboard, wait for overlay dismiss, and paste into the previous window."""
+    clean = str(text or "")[:65536]
+    if not clean:
+        return {"ok": False, "error": "empty text"} if dry_run else 1
+    paste_cmd = build_paste_command()
+    if dry_run:
+        return {"ok": True, "length": len(clean), "pasteCmd": paste_cmd}
+    cp = subprocess.run(
+        ["wl-copy"],
+        input=clean.encode("utf-8"),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=5,
+    )
+    if cp.returncode != 0:
+        return cp.returncode
+    wait_s = max(0.05, min(1.0, float(delay_ms) / 1000.0))
+    time.sleep(wait_s)
+    if paste_cmd:
+        proc = subprocess.run(paste_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        if proc.returncode != 0 and paste_cmd[0] == "hyprctl" and shutil.which("wtype"):
+            subprocess.run(
+                ["wtype", "-M", "shift", "-k", "Insert", "-m", "shift"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+    return 0
+
+
 def copy_image(image_path: str, crop_spec: str, delete_after: bool = False) -> int:
     if not os.path.isfile(image_path):
         return 1
@@ -520,6 +563,11 @@ def main() -> int:
     p_text = sub.add_parser("copy-text")
     p_text.add_argument("file")
 
+    p_paste = sub.add_parser("paste-text")
+    p_paste.add_argument("text")
+    p_paste.add_argument("--delay-ms", type=int, default=180)
+    p_paste.add_argument("--dry-run", action="store_true")
+
     p_img = sub.add_parser("copy-image")
     p_img.add_argument("image")
     p_img.add_argument("--crop", default="")
@@ -564,6 +612,12 @@ def main() -> int:
     args = parser.parse_args()
     if args.cmd == "copy-text":
         return copy_text_from_file(args.file)
+    if args.cmd == "paste-text":
+        res = paste_text_after_dismiss(args.text, delay_ms=args.delay_ms, dry_run=args.dry_run)
+        if args.dry_run:
+            print(json.dumps(res), flush=True)
+            return 0 if isinstance(res, dict) and res.get("ok") else 1
+        return int(res)
     if args.cmd == "copy-image":
         return copy_image(args.image, args.crop, delete_after=args.delete_after)
     if args.cmd == "cleanup-capture":

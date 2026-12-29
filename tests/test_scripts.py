@@ -670,6 +670,24 @@ class ScreenLensTests(unittest.TestCase):
             if os.path.exists(cmd_path):
                 os.unlink(cmd_path)
 
+        # Direct Paste & Close command selection and dry-run CLI (#38)
+        self.assertEqual(
+            actions_mod.build_paste_command(has_hyprctl=True, has_wtype=True),
+            ["hyprctl", "dispatch", "o.universal_paste"],
+        )
+        self.assertEqual(
+            actions_mod.build_paste_command(has_hyprctl=False, has_wtype=True),
+            ["wtype", "-M", "shift", "-k", "Insert", "-m", "shift"],
+        )
+        self.assertIsNone(actions_mod.build_paste_command(has_hyprctl=False, has_wtype=False))
+        p_dry = subprocess.run(
+            ["python3", os.path.join(ROOT_DIR, "scripts/actions.py"), "paste-text", "Hello world", "--dry-run"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertTrue(json.loads(p_dry.stdout)["ok"])
+
     def test_qml_ui_safety_and_motion_conventions(self):
         qml_files = []
         for dirpath, dirnames, filenames in os.walk(ROOT_DIR):

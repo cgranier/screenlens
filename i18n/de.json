@@ -71,6 +71,7 @@
   "action.textAndClose": "Text & Schließen",
   "action.imageAndClose": "Bild & Schließen",
   "action.copyAndCloseTooltip": "In Zwischenablage kopieren und schließen (Ctrl+Shift+C)",
+  "action.pasteAndCloseTooltip": "Kopieren, schließen und im vorherigen Fenster einfügen (Ctrl+Shift+V)",
   "action.clickToCopy": "Zum Kopieren klicken",
   "action.shiftClickCopyClose": "Klicken zum Kopieren · Shift+Klick zum Kopieren & Schließen",
   "action.askSelection": "KI fragen",
