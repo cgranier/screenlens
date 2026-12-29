@@ -1622,7 +1622,7 @@ Ui.Panel {
 
                 PlainText {
                   anchors.verticalCenter: parent.verticalCenter
-                  text: "v" + String((root.manifest && root.manifest.version) || "0.9.3")
+                  text: "v" + String((root.manifest && root.manifest.version) || "0.9.4")
                   color: root.activeTab === "about"
                     ? root.fgColor
                     : (aboutHover.hovered ? root.secondaryInk : Util.alpha(root.fgColor, 0.42))

@@ -14,7 +14,7 @@ omarchy plugin add https://github.com/cgranier/screenlens --enable
 
 Summon ScreenLens over any window or workspace, circle or box one or more regions, select live OCR text, ask out loud hands-free with Superwhisper, and stream fast answers directly from your preferred AI provider—or hand the entire visual context straight off to your Omarchy coding agent.
 
-> **Public Beta (`v0.9.3`):** ScreenLens is in active beta for early Omarchy testers. Bug reports and ideas are very welcome in [Issues](https://github.com/cgranier/screenlens/issues).
+> **Public Beta (`v0.9.4`):** ScreenLens is in active beta for early Omarchy testers. Bug reports and ideas are very welcome in [Issues](https://github.com/cgranier/screenlens/issues).
 
 ![ScreenLens — Circle-to-Search AI overlay for Omarchy Linux](docs/social-preview.png)
 
