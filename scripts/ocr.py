@@ -2,6 +2,7 @@
 """Run Tesseract OCR on a screenshot or cropped region and emit word boxes or plain text."""
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -166,6 +167,14 @@ def parse_tsv(tsv_text: str) -> list[dict]:
     return words
 
 
+def compute_crop_scale_percent(w: int, h: int) -> int:
+    """Choose empirical upscale factor for Tesseract 5 LSTM without introducing ringing."""
+    max_side = max(w, h)
+    if max_side <= 1200:
+        return 150
+    return 100
+
+
 def cropped_png_bytes(
     image_path: str,
     crop: tuple[int, int, int, int],
@@ -175,14 +184,38 @@ def cropped_png_bytes(
     geometry = f"{w}x{h}+{x}+{y}"
     cmd = ["magick", image_path, "-crop", geometry, "+repage"]
     if upscale:
-        max_side = max(w, h)
-        if max_side <= 1200:
-            cmd.extend(["-resize", "150%"])
+        scale_pct = compute_crop_scale_percent(w, h)
+        if scale_pct > 100:
+            cmd.extend(["-resize", f"{scale_pct}%"])
+        # Pad tight single-line / compact crops with their corner background color
+        # so edge glyphs (e.g. tight boxes around hex codes or badges) never clip.
+        if min(w, h) <= 64 and max(w, h) <= 480:
+            cmd.extend(["-set", "option:bg", "%[pixel:p{0,0}]", "-bordercolor", "%[bg]", "-border", "12"])
     cmd.append("png:-")
     proc = subprocess.run(cmd, capture_output=True, timeout=12)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip() or "magick crop failed")
     return proc.stdout
+
+
+def try_rapidocr_text(png_bytes: bytes) -> str:
+    """Optional high-accuracy local RapidOCR backend when rapidocr_onnxruntime is installed."""
+    backend = str(os.environ.get("OMARCHY_OCR_BACKEND") or "auto").strip().lower()
+    if backend == "tesseract":
+        return ""
+    if importlib.util.find_spec("rapidocr_onnxruntime") is None:
+        return ""
+    try:
+        from rapidocr_onnxruntime import RapidOCR  # type: ignore
+
+        engine = RapidOCR()
+        result, _ = engine(png_bytes)
+        if not result:
+            return ""
+        lines = [str(item[1]).strip() for item in result if isinstance(item, (list, tuple)) and len(item) >= 2 and str(item[1]).strip()]
+        return "\n".join(lines).strip()[:MAX_TEXT_CHARS]
+    except Exception:
+        return ""
 
 
 def run_tesseract_text(tess_input: str, input_bytes: bytes | None, langs: str, psm: str) -> str:
@@ -214,11 +247,15 @@ def extract_text_with_fallbacks(
     if crop_tuple is None:
         return run_tesseract_text(image_path, None, langs, "3")
 
-    # Keep the raw full-resolution color crop (gentle 150% upscale for compact crops)
-    # so Tesseract 5's built-in adaptive binarizer handles dark mode, inline code pills,
-    # and colored links cleanly without global negate/normalize contrast artifacts.
+    # Keep the raw full-resolution color crop with gentle 150% upscale + background-matched
+    # border padding so Tesseract 5's adaptive binarizer handles dark mode, inline code pills,
+    # tight single-line crops, and colored links cleanly without ringing artifacts.
     raw_bytes = cropped_png_bytes(image_path, crop_tuple, upscale=True)
-    for psm in ("3", "6", "11"):
+    rapid_text = try_rapidocr_text(raw_bytes)
+    if rapid_text:
+        return rapid_text
+    psms = ("3", "7", "6", "11") if crop_tuple[3] <= 64 else ("3", "6", "11")
+    for psm in psms:
         text = run_tesseract_text("stdin", raw_bytes, langs, psm)
         if text:
             return text

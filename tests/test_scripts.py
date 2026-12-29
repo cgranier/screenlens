@@ -158,7 +158,34 @@ class ScreenLensTests(unittest.TestCase):
             self.assertIn("Base64/JWTs", dark_data["text"])
             self.assertIn("github.com/cgranier/screenlens", dark_data["text"])
 
-            # Verify multi-PSM fallback triggers when psm 3 returns empty
+            # Verify tight zero-margin tiny dark-UI crop (e.g. hex code) stays exact via border padding (#45)
+            tight_path = os.path.join(tmp, "tight_hex.png")
+            subprocess.run(
+                [
+                    "magick",
+                    "-size",
+                    "56x16",
+                    "xc:#1e2230",
+                    "-font",
+                    font,
+                    "-pointsize",
+                    "11",
+                    "-fill",
+                    "#7aa2f7",
+                    "-gravity",
+                    "center",
+                    "-annotate",
+                    "+0+0",
+                    "#7aa2f7",
+                    tight_path,
+                ],
+                check=True,
+                capture_output=True,
+            )
+            tight_text = ocr_mod.extract_text_with_fallbacks(tight_path, (0, 0, 56, 16), "eng")
+            self.assertEqual(tight_text, "#7aa2f7")
+
+            # Verify multi-PSM fallback triggers when psm 3 returns empty (including psm 7 for single-line crops)
             calls = []
             orig_run = ocr_mod.run_tesseract_text
 
@@ -170,6 +197,9 @@ class ScreenLensTests(unittest.TestCase):
             try:
                 self.assertEqual(ocr_mod.extract_text_with_fallbacks(img_path, (50, 20, 500, 160), "eng"), "FALLBACK TEXT")
                 self.assertEqual(calls, ["3", "6"])
+                calls.clear()
+                self.assertEqual(ocr_mod.extract_text_with_fallbacks(tight_path, (0, 0, 56, 16), "eng"), "FALLBACK TEXT")
+                self.assertEqual(calls, ["3", "7"])
             finally:
                 ocr_mod.run_tesseract_text = orig_run
 

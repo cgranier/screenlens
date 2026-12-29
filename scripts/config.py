@@ -191,6 +191,14 @@ QUICK_CHIP_PRESETS = DEFAULT_QUICK_CHIPS + [
         "task": "vision",
         "prompt": "Extract the structured information shown here as clean, valid JSON inside a fenced ```json code block.",
     },
+    {
+        "id": "ai-ocr",
+        "label": "AI OCR",
+        "icon": "󰱽",
+        "action": "prompt",
+        "task": "vision",
+        "prompt": "Transcribe all visible text in this image verbatim with exact spelling, punctuation, code syntax, and line breaks. Output only the transcribed text.",
+    },
 ]
 
 VALID_CHIP_ACTIONS = {"prompt", "extract_text"}
