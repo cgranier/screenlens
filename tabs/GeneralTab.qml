@@ -44,14 +44,32 @@ Column {
 
           Ui.TextField {
             id: keybindInput
-            width: keybindRow.width - applyKbBtn.implicitWidth - keybindRow.spacing
-            text: tab.panel.keybindDraft
+            width: keybindRow.width - recordKbBtn.implicitWidth - applyKbBtn.implicitWidth - keybindRow.spacing * 2
+            text: tab.panel.recordingTarget === "main" ? tab.strings.t("settings.recordPressKeys") : tab.panel.keybindDraft
             placeholderText: "SUPER + ALT + A"
-            foreground: tab.panel.fgColor
-            accent: tab.panel.accentColor
-            onTextEdited: tab.panel.keybindDraft = text
+            foreground: tab.panel.recordingTarget === "main" ? tab.panel.controlAccent : tab.panel.fgColor
+            accent: tab.panel.controlAccent
+            onTextEdited: {
+              tab.panel.keybindDraft = text
+              tab.panel.keybindConflict = null
+            }
             onAccepted: tab.panel.applyKeybind()
             Keys.onEscapePressed: tab.panel.close()
+          }
+
+          Ui.Button {
+            id: recordKbBtn
+            foreground: tab.panel.recordingTarget === "main" ? tab.panel.urgentColor : tab.panel.fgColor
+            accent: tab.panel.recordingTarget === "main" ? tab.panel.urgentColor : tab.panel.controlAccent
+            anchors.verticalCenter: parent.verticalCenter
+            iconText: tab.panel.recordingTarget === "main" ? "󰓛" : "󰑋"
+            fontSize: Style.font.bodySmall
+            bordered: true
+            selected: tab.panel.recordingTarget === "main"
+            tooltipText: tab.panel.recordingTarget === "main"
+              ? tab.strings.t("settings.recordCancel")
+              : tab.strings.t("settings.recordShortcut")
+            onClicked: tab.panel.startRecordingKeybind("main")
           }
 
           Ui.Button {
@@ -98,14 +116,32 @@ Column {
 
             Ui.TextField {
               id: voiceKeybindInput
-              width: voiceKeybindRow.width - applyVoiceKbBtn.implicitWidth - voiceKeybindRow.spacing
-              text: tab.panel.voiceKeybindDraft
+              width: voiceKeybindRow.width - recordVoiceKbBtn.implicitWidth - applyVoiceKbBtn.implicitWidth - voiceKeybindRow.spacing * 2
+              text: tab.panel.recordingTarget === "voice" ? tab.strings.t("settings.recordPressKeys") : tab.panel.voiceKeybindDraft
               placeholderText: "SUPER + ALT + V"
-              foreground: tab.panel.fgColor
-              accent: tab.panel.accentColor
-              onTextEdited: tab.panel.voiceKeybindDraft = text
+              foreground: tab.panel.recordingTarget === "voice" ? tab.panel.controlAccent : tab.panel.fgColor
+              accent: tab.panel.controlAccent
+              onTextEdited: {
+                tab.panel.voiceKeybindDraft = text
+                tab.panel.keybindConflict = null
+              }
               onAccepted: tab.panel.applyVoiceKeybind()
               Keys.onEscapePressed: tab.panel.close()
+            }
+
+            Ui.Button {
+              id: recordVoiceKbBtn
+              foreground: tab.panel.recordingTarget === "voice" ? tab.panel.urgentColor : tab.panel.fgColor
+              accent: tab.panel.recordingTarget === "voice" ? tab.panel.urgentColor : tab.panel.controlAccent
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: tab.panel.recordingTarget === "voice" ? "󰓛" : "󰑋"
+              fontSize: Style.font.bodySmall
+              bordered: true
+              selected: tab.panel.recordingTarget === "voice"
+              tooltipText: tab.panel.recordingTarget === "voice"
+                ? tab.strings.t("settings.recordCancel")
+                : tab.strings.t("settings.recordShortcut")
+              onClicked: tab.panel.startRecordingKeybind("voice")
             }
 
             Ui.Button {
@@ -118,6 +154,65 @@ Column {
               bordered: true
               onClicked: tab.panel.applyVoiceKeybind()
             }
+          }
+        }
+      }
+
+      // Live Hyprland conflict banner when a recorded shortcut is already taken
+      SLUi.CardDivider {
+        visible: !!tab.panel.keybindConflict
+        width: parent.width
+        dividerColor: tab.panel.rowDivider
+      }
+
+      Item {
+        visible: !!tab.panel.keybindConflict
+        width: parent.width
+        implicitHeight: conflictBox.implicitHeight + Style.space(12)
+
+        Rectangle {
+          id: conflictBox
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.leftMargin: Style.space(10)
+          anchors.rightMargin: Style.space(10)
+          radius: Math.min(4, tab.panel.cornerRadius)
+          color: Util.alpha(tab.panel.urgentColor, 0.14)
+          border.width: 1
+          border.color: Util.alpha(tab.panel.urgentColor, 0.52)
+          implicitHeight: Math.max(conflictTxt.implicitHeight, replaceBindBtn.implicitHeight) + Style.space(12)
+
+          SLRoot.PlainText {
+            id: conflictTxt
+            anchors.left: parent.left
+            anchors.right: replaceBindBtn.left
+            anchors.leftMargin: Style.space(8)
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: tab.panel.keybindConflict
+              ? tab.strings.t("settings.conflictWarning")
+                  .arg(String(tab.panel.keybindConflict.chord || ""))
+                  .arg(String(tab.panel.keybindConflict.description || ""))
+              : ""
+            color: tab.panel.fgColor
+            font.family: tab.panel.uiFont
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+          }
+
+          Ui.Button {
+            id: replaceBindBtn
+            anchors.right: parent.right
+            anchors.rightMargin: Style.space(6)
+            anchors.verticalCenter: parent.verticalCenter
+            foreground: tab.panel.fgColor
+            accent: tab.panel.controlAccent
+            text: tab.strings.t("settings.replaceConflict")
+            fontSize: Style.font.caption
+            bordered: true
+            selected: true
+            onClicked: tab.panel.replaceConflictingKeybind()
           }
         }
       }

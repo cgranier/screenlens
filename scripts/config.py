@@ -47,7 +47,10 @@ LEGACY_LAYER_RE = re.compile(
 )
 
 ALLOWED_MODS = {"SUPER", "CTRL", "ALT", "SHIFT"}
+MODMASK_BITS = {"SHIFT": 1, "CTRL": 4, "ALT": 8, "SUPER": 64}
+MODMASK_RELEVANT = 1 | 4 | 8 | 64
 KEY_TOKEN_RE = re.compile(r"^(?:[A-Za-z0-9_]+|code:[0-9]+)$")
+CAPTURE_SUBMAP = "screenlens-capture"
 
 PROVIDER_CATALOG = {
     "gemini": {
@@ -561,6 +564,83 @@ def normalize_keybind(chord: str) -> str:
     return " + ".join([*mods, key])
 
 
+def parse_chord_parts(chord: str) -> tuple[int, str, int]:
+    """Return (modmask, uppercase_key_token, keycode) for a normalized Hyprland chord."""
+    normalized = normalize_keybind(chord)
+    parts = [p.strip() for p in normalized.split("+")]
+    mask = 0
+    for mod in parts[:-1]:
+        mask |= MODMASK_BITS.get(mod.upper(), 0)
+    key = parts[-1]
+    if key.lower().startswith("code:"):
+        return mask, "", int(key.split(":", 1)[1])
+    return mask, key.upper(), 0
+
+
+def find_keybind_conflict(chord: str, binds: list[dict], ignore_self: bool = True) -> dict | None:
+    """Return the first conflicting global Hyprland bind for chord, or None."""
+    normalized = normalize_keybind(chord)
+    target_mask, target_key, target_code = parse_chord_parts(normalized)
+    for entry in binds or []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("mouse") or str(entry.get("submap") or ""):
+            continue
+        entry_mask = int(entry.get("modmask") or 0) & MODMASK_RELEVANT
+        if entry_mask != target_mask:
+            continue
+        entry_code = int(entry.get("keycode") or 0)
+        entry_key = str(entry.get("key") or "").strip().upper()
+        matched = (target_code > 0 and entry_code == target_code) or (bool(target_key) and entry_key == target_key)
+        if not matched:
+            continue
+        desc = str(entry.get("description") or "").strip()
+        arg = str(entry.get("arg") or "").strip()
+        dispatcher = str(entry.get("dispatcher") or "").strip()
+        if ignore_self and (
+            "screenlens" in desc.lower()
+            or PLUGIN_ID in arg
+            or "carlos.screenlens" in arg
+        ):
+            continue
+        return {
+            "chord": normalized,
+            "description": desc or f"{dispatcher} {arg}".strip() or "existing Hyprland binding",
+            "dispatcher": dispatcher,
+            "arg": arg,
+        }
+    return None
+
+
+def check_keybind_conflict(chord: str) -> dict:
+    normalized = normalize_keybind(chord)
+    binds: list[dict] = []
+    if shutil.which("hyprctl"):
+        try:
+            proc = subprocess.run(["hyprctl", "-j", "binds"], capture_output=True, text=True, timeout=5)
+            if proc.returncode == 0 and proc.stdout.strip():
+                parsed = json.loads(proc.stdout)
+                if isinstance(parsed, list):
+                    binds = parsed
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            pass
+    conflict = find_keybind_conflict(normalized, binds, ignore_self=True)
+    return {"ok": True, "chord": normalized, "conflict": conflict}
+
+
+def set_capture_submap(action: str) -> dict:
+    target = CAPTURE_SUBMAP if action == "enter" else "reset"
+    if not shutil.which("hyprctl"):
+        return {"ok": False, "error": "hyprctl not found"}
+    proc = subprocess.run(
+        ["hyprctl", "dispatch", "submap", target],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    return {"ok": proc.returncode == 0, "submap": target}
+
+
 def render_bindings_block(
     chord: str,
     rebind: bool = False,
@@ -856,6 +936,12 @@ def main() -> int:
     p_blur.add_argument("state", choices=["on", "off", "true", "false", "1", "0"])
     p_blur.add_argument("--no-reload", action="store_true")
 
+    p_conf = sub.add_parser("check-conflict")
+    p_conf.add_argument("chord")
+
+    p_submap = sub.add_parser("capture-submap")
+    p_submap.add_argument("action", choices=["enter", "reset"])
+
     sub.add_parser("get-keybind")
 
     args = parser.parse_args()
@@ -972,6 +1058,14 @@ def main() -> int:
                 reload_hyprland=not args.no_reload,
             )
             print(json.dumps(res), flush=True)
+            return 0
+
+        if args.cmd == "check-conflict":
+            print(json.dumps(check_keybind_conflict(args.chord)), flush=True)
+            return 0
+
+        if args.cmd == "capture-submap":
+            print(json.dumps(set_capture_submap(args.action)), flush=True)
             return 0
 
         if args.cmd == "get-keybind":

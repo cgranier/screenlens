@@ -14,6 +14,90 @@ function neutralizeMarkup(value) {
     .replace(/'/g, "&#39;")
 }
 
+// Maps a Qt Keys.onPressed event (key, modifiers bitmask, nativeScanCode) into
+// a normalized Hyprland keybind chord (e.g. "SUPER + ALT + A" or "code:192").
+// Returns "" for bare modifier keypresses or Escape (caller handles cancel).
+function qtKeyEventToHyprChord(key, modifiers, nativeScanCode) {
+  var k = Number(key || 0)
+  var mods = Number(modifiers || 0)
+  var scan = Number(nativeScanCode || 0)
+
+  // Bare modifier keys & Escape do not produce a chord.
+  var bareMods = {
+    0x01000000: true, // Escape
+    0x01000020: true, // Shift
+    0x01000021: true, // Control
+    0x01000022: true, // Meta
+    0x01000023: true, // Alt
+    0x01000024: true, // CapsLock
+    0x01000025: true, // NumLock
+    0x01000026: true, // ScrollLock
+    0x01000053: true, // Super_L
+    0x01000054: true, // Super_R
+    0x01001103: true  // AltGr
+  }
+  if (!k || bareMods[k]) return ""
+
+  var modList = []
+  // Qt::KeyboardModifier bitmasks: Shift=0x02000000, Control=0x04000000, Alt=0x08000000, Meta=0x10000000
+  if (mods & 0x10000000) modList.push("SUPER")
+  if (mods & 0x04000000) modList.push("CTRL")
+  if (mods & 0x08000000) modList.push("ALT")
+  if (mods & 0x02000000) modList.push("SHIFT")
+
+  var token = ""
+  // ASCII A-Z (0x41..0x5A) & 0-9 (0x30..0x39)
+  if (k >= 0x41 && k <= 0x5a) {
+    token = String.fromCharCode(k)
+  } else if (k >= 0x30 && k <= 0x39) {
+    token = String.fromCharCode(k)
+  } else if (k >= 0x01000030 && k <= 0x01000047) {
+    // Qt.Key_F1 (0x01000030) .. Qt.Key_F24 (0x01000047)
+    token = "F" + (k - 0x01000030 + 1)
+  } else {
+    var special = {
+      0x20: "space",
+      0x2d: "minus",
+      0x3d: "equal",
+      0x5b: "bracketleft",
+      0x5d: "bracketright",
+      0x5c: "backslash",
+      0x3b: "semicolon",
+      0x27: "apostrophe",
+      0x60: "grave",
+      0x2c: "comma",
+      0x2e: "period",
+      0x2f: "slash",
+      0x01000001: "Tab",
+      0x01000002: "Tab",
+      0x01000003: "BackSpace",
+      0x01000004: "Return",
+      0x01000005: "KP_Enter",
+      0x01000006: "Insert",
+      0x01000007: "Delete",
+      0x01000008: "Pause",
+      0x01000009: "Print",
+      0x01000010: "Home",
+      0x01000011: "End",
+      0x01000012: "Left",
+      0x01000013: "Up",
+      0x01000014: "Right",
+      0x01000015: "Down",
+      0x01000016: "Page_Up",
+      0x01000017: "Page_Down"
+    }
+    if (special[k]) {
+      token = special[k]
+    } else if (scan > 0) {
+      token = "code:" + scan
+    }
+  }
+
+  if (!token) return ""
+  modList.push(token)
+  return modList.join(" + ")
+}
+
 function clamp(value, minVal, maxVal) {
   if (value < minVal) return minVal
   if (value > maxVal) return maxVal

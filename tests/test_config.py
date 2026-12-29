@@ -425,6 +425,29 @@ class ConfigBackendTests(unittest.TestCase):
                 ["/usr/bin/secret-tool", "lookup", "service", "screenlens", "provider", "openai"],
             )
 
+    def test_hyprland_keybind_conflict_matcher(self):
+        self.assertEqual(config_mod.parse_chord_parts("SUPER + ALT + A"), (64 | 8, "A", 0))
+        self.assertEqual(config_mod.parse_chord_parts("SUPER + SHIFT + code:192"), (64 | 1, "", 192))
+
+        sample_binds = [
+            {"modmask": 64 | 8, "submap": "", "mouse": False, "key": "A", "keycode": 0, "description": "ScreenLens (AI screen overlay)", "arg": "io.github.cgranier.screenlens"},
+            {"modmask": 64, "submap": "", "mouse": False, "key": "W", "keycode": 0, "description": "Close active window", "dispatcher": "killactive", "arg": ""},
+            {"modmask": 0, "submap": "", "mouse": False, "key": "", "keycode": 192, "description": "Pixelbook Assistant", "dispatcher": "exec", "arg": "foo"},
+            {"modmask": 64, "submap": "resize", "mouse": False, "key": "Q", "keycode": 0, "description": "Submap bind", "dispatcher": "exec", "arg": "bar"},
+        ]
+        # Own ScreenLens binding should be ignored as non-conflicting
+        self.assertIsNone(config_mod.find_keybind_conflict("SUPER + ALT + A", sample_binds))
+        # Submap-only bind should not conflict with global binds
+        self.assertIsNone(config_mod.find_keybind_conflict("SUPER + Q", sample_binds))
+        # Regular global conflict reports description
+        c_win = config_mod.find_keybind_conflict("super + w", sample_binds)
+        self.assertIsNotNone(c_win)
+        self.assertEqual(c_win["description"], "Close active window")
+        # Hardware keycode conflict (code:192) reports description
+        c_code = config_mod.find_keybind_conflict("code:192", sample_binds)
+        self.assertIsNotNone(c_code)
+        self.assertEqual(c_code["description"], "Pixelbook Assistant")
+
 
 if __name__ == "__main__":
     unittest.main()

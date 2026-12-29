@@ -20,6 +20,13 @@ assert.equal(
 assert.equal(sandbox.neutralizeMarkup(null), "")
 assert.equal(sandbox.neutralizeMarkup("plain text"), "plain text")
 
+// 1b. Interactive Qt key event -> Hyprland chord mapper (#12)
+assert.equal(sandbox.qtKeyEventToHyprChord(0x41, 0x10000000 | 0x08000000, 38), "SUPER + ALT + A")
+assert.equal(sandbox.qtKeyEventToHyprChord(0x0100003d, 0x10000000 | 0x02000000, 192), "SUPER + SHIFT + F14")
+assert.equal(sandbox.qtKeyEventToHyprChord(0x01ffffff, 0, 192), "code:192")
+assert.equal(sandbox.qtKeyEventToHyprChord(0x01000020, 0x02000000, 50), "", "bare Shift must not produce a chord")
+assert.equal(sandbox.qtKeyEventToHyprChord(0x01000000, 0, 9), "", "Escape must not produce a chord")
+
 // 2. Lasso bounding box calculation, padding, clamping, and click rejection
 assert.equal(
   sandbox.computeSelectionRect([{ x: 100, y: 100 }, { x: 105, y: 103 }], 1920, 1080, 8),

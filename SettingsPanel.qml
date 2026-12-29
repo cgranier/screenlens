@@ -58,6 +58,9 @@ Ui.Panel {
   property string keybindDraft: "SUPER + ALT + A"
   property string voiceKeybindDraft: "SUPER + ALT + V"
   property bool rebindExisting: false
+  property string recordingTarget: "" // "" | "main" | "voice"
+  property var keybindConflict: null  // { target, chord, description }
+  property string pendingConflictTarget: ""
   property bool busy: false
   property string statusText: ""
   property bool statusError: false
@@ -139,10 +142,15 @@ Ui.Panel {
     if (opened) {
       root.statusText = ""
       root.statusError = false
+      root.keybindConflict = null
       root.updateCheckedThisOpen = false
       root.loadState()
+    } else {
+      root.stopRecordingKeybind()
     }
   }
+
+  Component.onDestruction: root.stopRecordingKeybind()
 
   function cycleTab(delta) {
     var idx = root.tabIds.indexOf(root.activeTab)
@@ -483,9 +491,51 @@ Ui.Panel {
     frostedBlurProc.running = true
   }
 
+  function startRecordingKeybind(target) {
+    if (root.recordingTarget === target) {
+      root.stopRecordingKeybind()
+      return
+    }
+    root.keybindConflict = null
+    root.recordingTarget = target
+    recordTimeoutTimer.restart()
+    Quickshell.execDetached(["/usr/bin/python3", root.pluginDir + "/scripts/config.py", "capture-submap", "enter"])
+    panelKeyCatcher.forceActiveFocus()
+  }
+
+  function stopRecordingKeybind() {
+    if (!root.recordingTarget && !recordTimeoutTimer.running) return
+    root.recordingTarget = ""
+    recordTimeoutTimer.stop()
+    Quickshell.execDetached(["/usr/bin/python3", root.pluginDir + "/scripts/config.py", "capture-submap", "reset"])
+  }
+
+  function checkKeybindConflict(chord, target) {
+    var clean = String(chord || "").trim()
+    if (!clean) {
+      root.keybindConflict = null
+      return
+    }
+    root.pendingConflictTarget = target
+    conflictProc.command = ["/usr/bin/python3", root.pluginDir + "/scripts/config.py", "check-conflict", clean]
+    conflictProc.running = false
+    conflictProc.running = true
+  }
+
+  function replaceConflictingKeybind() {
+    if (!root.keybindConflict) return
+    var target = root.keybindConflict.target
+    root.rebindExisting = true
+    root.keybindConflict = null
+    if (target === "voice") root.applyVoiceKeybind()
+    else root.applyKeybind()
+  }
+
   function applyKeybind() {
     var chord = String(root.keybindDraft || "").trim()
     if (!chord) return
+    root.stopRecordingKeybind()
+    root.keybindConflict = null
     root.busy = true
     var cmd = [
       "/usr/bin/python3",
@@ -502,6 +552,8 @@ Ui.Panel {
 
   function applyVoiceKeybind() {
     var chord = String(root.voiceKeybindDraft || "").trim()
+    root.stopRecordingKeybind()
+    root.keybindConflict = null
     root.busy = true
     var cmd = [
       "/usr/bin/python3",
@@ -811,6 +863,39 @@ Ui.Panel {
     }
   }
 
+  Timer {
+    id: recordTimeoutTimer
+    interval: 10000
+    repeat: false
+    onTriggered: {
+      if (root.recordingTarget) {
+        root.stopRecordingKeybind()
+        root.setStatus(strings.t("settings.recordTimeout"), false)
+      }
+    }
+  }
+
+  Process {
+    id: conflictProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var target = root.pendingConflictTarget
+        var res = null
+        try { res = JSON.parse(text) } catch (e) { res = null }
+        if (res && res.ok && res.conflict) {
+          root.keybindConflict = {
+            target: target,
+            chord: String(res.chord || ""),
+            description: String(res.conflict.description || "")
+          }
+        } else {
+          root.keybindConflict = null
+        }
+      }
+    }
+  }
+
   Process {
     id: keybindProc
     stdout: StdioCollector {
@@ -1009,6 +1094,23 @@ Ui.Panel {
       }
 
       Keys.onPressed: function(event) {
+        if (root.recordingTarget) {
+          if (event.key === Qt.Key_Escape) {
+            root.stopRecordingKeybind()
+            event.accepted = true
+            return
+          }
+          var chord = Logic.qtKeyEventToHyprChord(event.key, event.modifiers, event.nativeScanCode)
+          if (chord) {
+            var target = root.recordingTarget
+            root.stopRecordingKeybind()
+            if (target === "voice") root.voiceKeybindDraft = chord
+            else root.keybindDraft = chord
+            root.checkKeybindConflict(chord, target)
+          }
+          event.accepted = true
+          return
+        }
         if (event.key === Qt.Key_Escape) {
           root.close()
           event.accepted = true
