@@ -948,6 +948,11 @@ Ui.Panel {
     onCopyRequested: function(txt) {
       Quickshell.execDetached(["wl-copy", "--", String(txt || "").slice(0, 65536)])
     }
+    onOpenUrlRequested: function(url) { root.openExternalUrl(url) }
+    onRunCommandRequested: function(cmd) {
+      var clean = String(cmd || "").trim()
+      if (clean) Util.execArgv(["/usr/bin/python3", root.pluginDir + "/scripts/actions.py", "run-in-terminal", clean])
+    }
     onReexpandRequested: function(pinned) { root.continuePinnedOnLiveScreen(pinned) }
     onCloseRequested: root.closePinnedNote()
   }

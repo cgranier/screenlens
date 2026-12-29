@@ -1907,19 +1907,156 @@ function inkOn(hexColor) {
   return lum > 0.52 ? "#101315" : "#f5f6fa"
 }
 
-// Strips inline markdown markers (**bold**, __bold__, `code`) cleanly so
-// PlainText blocks never show raw asterisks while preserving readable prose.
+// Strips inline markdown markers (**bold**, __bold__, `code`, [label](url)) cleanly
+// so PlainText blocks never show raw asterisks while preserving readable prose.
 function stripInlineMarkdown(text) {
   var s = String(text || "")
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, function(_, label, url) {
+    var cleanLabel = String(label || "").trim()
+    var cleanUrl = String(url || "").trim()
+    if (!cleanLabel || cleanLabel === cleanUrl) return cleanUrl
+    return cleanLabel + " (" + cleanUrl + ")"
+  })
   s = s.replace(/\*\*([^*\n]+)\*\*/g, "$1")
   s = s.replace(/__([^_\n]+)__/g, "$1")
   s = s.replace(/`([^`\n]+)`/g, "$1")
   return s
 }
 
+function _isTableSeparatorLine(line) {
+  var s = String(line || "").trim()
+  if (s.indexOf("|") === -1) return false
+  return /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$/.test(s)
+}
+
+function _parseTableAlignments(line) {
+  var raw = String(line || "").trim().replace(/^\|/, "").replace(/\|$/, "")
+  var parts = raw.split("|")
+  var aligns = []
+  for (var i = 0; i < parts.length; i++) {
+    var tok = parts[i].trim()
+    var left = tok.charAt(0) === ":"
+    var right = tok.charAt(tok.length - 1) === ":"
+    if (left && right) aligns.push("center")
+    else if (right) aligns.push("right")
+    else aligns.push("left")
+  }
+  return aligns
+}
+
+function _parseMarkdownTableRow(line) {
+  var s = String(line || "").trim()
+  if (s.indexOf("|") === -1) return null
+  if (s.charAt(0) === "|") s = s.slice(1)
+  if (s.length > 0 && s.charAt(s.length - 1) === "|" && s.charAt(s.length - 2) !== "\\") {
+    s = s.slice(0, -1)
+  }
+  var cells = []
+  var cur = ""
+  for (var i = 0; i < s.length; i++) {
+    if (s.charAt(i) === "\\" && i + 1 < s.length && s.charAt(i + 1) === "|") {
+      cur += "|"
+      i++
+      continue
+    }
+    if (s.charAt(i) === "|") {
+      cells.push(stripInlineMarkdown(cur).trim())
+      cur = ""
+      continue
+    }
+    cur += s.charAt(i)
+  }
+  cells.push(stripInlineMarkdown(cur).trim())
+  return cells.length >= 2 ? cells : null
+}
+
+function _csvEscapeCell(val) {
+  var s = String(val === undefined || val === null ? "" : val).replace(/\r?\n/g, " ")
+  if (/[",\n\r]/.test(s)) {
+    return '"' + s.replace(/"/g, '""') + '"'
+  }
+  return s
+}
+
+// Formats a parsed table into tab-separated values (TSV) that paste directly
+// into Google Sheets, Excel, and LibreOffice Calc as real columns.
+function tableToTsv(headers, rows) {
+  var out = []
+  function fmtRow(cells) {
+    var cols = []
+    for (var i = 0; i < cells.length; i++) {
+      cols.push(String(cells[i] === undefined || cells[i] === null ? "" : cells[i]).replace(/[\t\r\n]+/g, " ").trim())
+    }
+    return cols.join("\t")
+  }
+  if (Array.isArray(headers) && headers.length > 0) out.push(fmtRow(headers))
+  if (Array.isArray(rows)) {
+    for (var r = 0; r < rows.length; r++) out.push(fmtRow(rows[r]))
+  }
+  return out.join("\n")
+}
+
+// Formats a parsed table into RFC 4180 CSV.
+function tableToCsv(headers, rows) {
+  var out = []
+  function fmtRow(cells) {
+    var cols = []
+    for (var i = 0; i < cells.length; i++) cols.push(_csvEscapeCell(cells[i]))
+    return cols.join(",")
+  }
+  if (Array.isArray(headers) && headers.length > 0) out.push(fmtRow(headers))
+  if (Array.isArray(rows)) {
+    for (var r = 0; r < rows.length; r++) out.push(fmtRow(rows[r]))
+  }
+  return out.join("\n")
+}
+
+// Extracts up to 3 unique, validated http:// or https:// links from an AI answer
+// for 1-click Open Link smart actions (ignores links inside fenced code blocks).
+function extractAnswerLinks(rawText) {
+  var src = String(rawText || "").replace(/\r\n/g, "\n")
+  if (!src.trim()) return []
+  // Strip fenced code blocks so example curl/API snippets don't crowd link chips.
+  var outsideCode = src.replace(/```[\s\S]*?```/g, " ")
+  var links = []
+  var seen = {}
+
+  function pushUrl(rawUrl, customLabel) {
+    if (links.length >= 3) return
+    var cleaned = String(rawUrl || "").trim().replace(/[.,;:!?)\]]+$/, "")
+    if (!isSafeHttpUrl(cleaned) || seen[cleaned]) return
+    seen[cleaned] = true
+    var hostMatch = cleaned.match(/^https?:\/\/(?:www\.)?([^\/?#]+)/i)
+    var fallbackHost = hostMatch ? hostMatch[1] : cleaned.slice(0, 32)
+    var lbl = String(customLabel || "").trim()
+    if (!lbl || lbl.indexOf("http") === 0 || lbl.length > 28) lbl = fallbackHost
+    links.push({ url: cleaned, label: lbl, host: fallbackHost })
+  }
+
+  var mdRe = /\[([^\]\n]{1,60})\]\((https?:\/\/[^\s)]+)\)/g
+  var m
+  while ((m = mdRe.exec(outsideCode)) !== null) {
+    pushUrl(m[2], m[1])
+  }
+
+  var bareRe = /\bhttps?:\/\/[^\s<>"'`)\]]+/g
+  var b
+  while ((b = bareRe.exec(outsideCode)) !== null) {
+    pushUrl(b[0], "")
+  }
+
+  return links
+}
+
+function isRunnableShellLang(lang) {
+  var l = String(lang || "").trim().toLowerCase()
+  return l === "bash" || l === "sh" || l === "zsh" || l === "shell" || l === "fish" || l === "console"
+}
+
 // Parses assistant output into PlainText-safe visual blocks (headings, bold
-// subheadings, bullets, fenced code cards, and paragraphs) without ever using
-// RichText/HTML. Handles partially streamed unclosed code fences gracefully.
+// subheadings, bullets with nesting depth, native tables with TSV/CSV, fenced
+// code cards, and paragraphs) without ever using RichText/HTML. Handles
+// partially streamed unclosed code fences gracefully.
 function parseAnswerBlocks(rawText) {
   var src = String(rawText || "").replace(/\r\n/g, "\n")
   if (!src.trim()) return []
@@ -1948,7 +2085,13 @@ function parseAnswerBlocks(rawText) {
         codeLang = (fence[1] || "").trim()
         codeLines = []
       } else {
-        blocks.push({ kind: "code", lang: codeLang, text: codeLines.join("\n") })
+        var codeText = codeLines.join("\n")
+        blocks.push({
+          kind: "code",
+          lang: codeLang,
+          text: codeText,
+          runnable: isRunnableShellLang(codeLang) && codeText.trim().length > 0
+        })
         inCode = false
         codeLang = ""
         codeLines = []
@@ -1967,6 +2110,54 @@ function parseAnswerBlocks(rawText) {
       continue
     }
 
+    // Native GFM Markdown table detection (header row + separator row + 1+ body rows)
+    if (i + 1 < lines.length && _isTableSeparatorLine(lines[i + 1])) {
+      var headers = _parseMarkdownTableRow(line)
+      if (headers && headers.length >= 2) {
+        flushPara()
+        var aligns = _parseTableAlignments(lines[i + 1])
+        var colCount = headers.length
+        while (aligns.length < colCount) aligns.push("left")
+        var rawTableLines = [line, lines[i + 1]]
+        var rows = []
+        var j = i + 2
+        while (j < lines.length) {
+          var rowLine = lines[j]
+          if (!rowLine.trim() || rowLine.indexOf("|") === -1) break
+          var parsedRow = _parseMarkdownTableRow(rowLine)
+          if (!parsedRow) break
+          while (parsedRow.length < colCount) parsedRow.push("")
+          if (parsedRow.length > colCount) parsedRow = parsedRow.slice(0, colCount)
+          rows.push(parsedRow)
+          rawTableLines.push(rowLine)
+          j++
+        }
+        // Compute estimated character widths per column for aligned native rendering
+        var colChars = []
+        for (var c = 0; c < colCount; c++) {
+          var maxLen = String(headers[c] || "").length
+          for (var rr = 0; rr < rows.length; rr++) {
+            var cellLen = String(rows[rr][c] || "").length
+            if (cellLen > maxLen) maxLen = cellLen
+          }
+          colChars.push(Math.max(4, Math.min(34, maxLen)))
+        }
+        blocks.push({
+          kind: "table",
+          lang: "",
+          text: rawTableLines.join("\n"),
+          headers: headers,
+          rows: rows,
+          alignments: aligns.slice(0, colCount),
+          colChars: colChars,
+          tsv: tableToTsv(headers, rows),
+          csv: tableToCsv(headers, rows)
+        })
+        i = j - 1
+        continue
+      }
+    }
+
     var heading = trimmed.match(/^#{1,4}\s+(.+)$/)
     if (heading) {
       flushPara()
@@ -1982,13 +2173,15 @@ function parseAnswerBlocks(rawText) {
       continue
     }
 
-    var bullet = line.match(/^\s*(?:[-*•]|(\d+)\.)\s+(.+)$/)
+    var bullet = line.match(/^(\s*)(?:[-*•]|(\d+)\.)\s+(.+)$/)
     if (bullet) {
       flushPara()
+      var leadSpaces = bullet[1] ? bullet[1].replace(/\t/g, "  ").length : 0
       blocks.push({
         kind: "bullet",
-        lang: bullet[1] ? (bullet[1] + ".") : "•",
-        text: stripInlineMarkdown(bullet[2]).trim()
+        lang: bullet[2] ? (bullet[2] + ".") : "•",
+        indent: Math.min(3, Math.floor(leadSpaces / 2)),
+        text: stripInlineMarkdown(bullet[3]).trim()
       })
       continue
     }
@@ -1997,7 +2190,13 @@ function parseAnswerBlocks(rawText) {
   }
 
   if (inCode) {
-    blocks.push({ kind: "code", lang: codeLang, text: codeLines.join("\n") })
+    var partialCode = codeLines.join("\n")
+    blocks.push({
+      kind: "code",
+      lang: codeLang,
+      text: partialCode,
+      runnable: isRunnableShellLang(codeLang) && partialCode.trim().length > 0
+    })
   } else {
     flushPara()
   }

@@ -305,6 +305,42 @@ assert.equal(streamingParsed.length, 2)
 assert.equal(streamingParsed[1].kind, "code")
 assert.equal(streamingParsed[1].lang, "bash")
 assert.equal(streamingParsed[1].text, "echo 1")
+assert.equal(streamingParsed[1].runnable, true)
+
+// Native Markdown table parsing with TSV/CSV conversion, alignments, nested bullets, and safe links (#39)
+const tableMd = [
+  "Here are the stats from [Omarchy Docs](https://omarchy.org/docs) (ignore javascript:alert(1)):",
+  "",
+  "| Player | Team | Pts |",
+  "| :--- | :---: | ---: |",
+  "| **Allen** | BUF | 28.4 |",
+  "| Jackson, L. | BAL | 26.1 |",
+  "",
+  "- Top item",
+  "  - Nested child",
+  "",
+  "```sh",
+  "omarchy restart shell",
+  "```"
+].join("\n")
+const richBlocks = plain(sandbox.parseAnswerBlocks(tableMd))
+const tbl = richBlocks.find(b => b.kind === "table")
+assert.ok(tbl, "Markdown table must parse into a native table block")
+assert.deepEqual(tbl.headers, ["Player", "Team", "Pts"])
+assert.deepEqual(tbl.alignments, ["left", "center", "right"])
+assert.equal(tbl.rows.length, 2)
+assert.equal(tbl.rows[0][0], "Allen", "inline bold markers must be stripped from table cells")
+assert.equal(tbl.tsv, "Player\tTeam\tPts\nAllen\tBUF\t28.4\nJackson, L.\tBAL\t26.1")
+assert.equal(tbl.csv, 'Player,Team,Pts\nAllen,BUF,28.4\n"Jackson, L.",BAL,26.1')
+const nestedB = richBlocks.filter(b => b.kind === "bullet")
+assert.equal(nestedB[0].indent, 0)
+assert.equal(nestedB[1].indent, 1)
+const shBlock = richBlocks.find(b => b.kind === "code")
+assert.equal(shBlock.runnable, true)
+const ansLinks = plain(sandbox.extractAnswerLinks(tableMd))
+assert.equal(ansLinks.length, 1)
+assert.equal(ansLinks[0].url, "https://omarchy.org/docs")
+assert.equal(ansLinks[0].label, "Omarchy Docs")
 
 // 9. Context-aware quick actions: URL validation, error diagnostics, tables, QR codes
 assert.equal(sandbox.isSafeHttpUrl("https://github.com/cgranier/screenlens"), true)

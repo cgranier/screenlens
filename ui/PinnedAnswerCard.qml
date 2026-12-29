@@ -42,6 +42,8 @@ PanelWindow {
   property bool copiedFlash: false
 
   signal copyRequested(string text)
+  signal openUrlRequested(string url)
+  signal runCommandRequested(string cmd)
   signal reexpandRequested(var pinned)
   signal closeRequested()
 
@@ -58,6 +60,7 @@ PanelWindow {
   readonly property string providerText: pinnedData && pinnedData.providerLabel ? String(pinnedData.providerLabel) : ""
   readonly property bool usedWebSearch: !!(pinnedData && pinnedData.webSearch === true)
   readonly property var answerBlocks: answerText.length > 0 ? Logic.parseAnswerBlocks(answerText) : []
+  readonly property var answerLinks: answerText.length > 0 ? Logic.extractAnswerLinks(answerText) : []
 
   function focusedScreen() {
     var monitor = Hyprland.focusedMonitor
@@ -413,6 +416,7 @@ PanelWindow {
           AnswerBlocks {
             width: bodyCol.width
             blocks: pinWin.answerBlocks
+            links: pinWin.answerLinks
             fgColor: pinWin.fgColor
             accentColor: pinWin.accentColor
             hairlineColor: pinWin.hairlineColor
@@ -421,10 +425,16 @@ PanelWindow {
             cornerRadius: pinWin.cornerRadius
             uiFont: pinWin.uiFont
             copyLabel: pinWin.strings ? pinWin.strings.t("action.copy") : "Copy"
+            copyTsvLabel: pinWin.strings ? pinWin.strings.t("action.copyTsv") : "Copy TSV"
+            copyCsvLabel: pinWin.strings ? pinWin.strings.t("action.copyCsv") : "CSV"
+            runLabel: pinWin.strings ? pinWin.strings.t("action.runInTerminal") : "Run…"
+            openLinkLabel: pinWin.strings ? pinWin.strings.t("action.openLink") : "Open"
             onCopyRequested: function(txt) {
               pinWin.copyRequested(txt)
               pinWin.flashCopied()
             }
+            onOpenUrlRequested: function(url) { pinWin.openUrlRequested(url) }
+            onRunCommandRequested: function(cmd) { pinWin.runCommandRequested(cmd) }
           }
         }
       }

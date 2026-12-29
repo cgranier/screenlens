@@ -825,6 +825,13 @@ Item {
     root.dismiss()
   }
 
+  function runCommandInTerminal(cmd) {
+    var clean = String(cmd || "").trim()
+    if (!clean) return
+    Util.execArgv(["/usr/bin/python3", root.pluginDir + "/scripts/actions.py", "run-in-terminal", clean])
+    root.dismiss()
+  }
+
   function contextActionLabel(action) {
     if (!action || !action.labelKey) return ""
     if (action.kind === "compare_regions" && Number(action.count || 0) > 2) {
@@ -2479,15 +2486,22 @@ Item {
                     anchors.rightMargin: Style.spacing.md
                     anchors.topMargin: Style.spacing.sm + Style.space(2)
                     blocks: parent.isUser ? [] : Logic.parseAnswerBlocks(modelData.text)
+                    links: parent.isUser ? [] : Logic.extractAnswerLinks(modelData.text)
                     fgColor: root.fgColor
-                    accentColor: root.accentColor
+                    accentColor: root.controlAccent
                     hairlineColor: root.hairlineColor
                     hoverFill: root.hoverFill
                     mutedInk: root.mutedInk
                     cornerRadius: root.cornerRadius
                     uiFont: root.uiFont
                     copyLabel: strings.t("action.copy")
+                    copyTsvLabel: strings.t("action.copyTsv")
+                    copyCsvLabel: strings.t("action.copyCsv")
+                    runLabel: strings.t("action.runInTerminal")
+                    openLinkLabel: strings.t("action.openLink")
                     onCopyRequested: function(txt) { root.copyText(txt) }
+                    onOpenUrlRequested: function(url) { root.openSafeQrUrl(url) }
+                    onRunCommandRequested: function(cmd) { root.runCommandInTerminal(cmd) }
                   }
                 }
               }
@@ -2604,15 +2618,22 @@ Item {
                   anchors.rightMargin: Style.spacing.md
                   anchors.topMargin: Style.spacing.sm + Style.space(2)
                   blocks: root.streamingText.length > 0 ? Logic.parseAnswerBlocks(root.streamingText) : []
+                  links: []
                   fgColor: root.fgColor
-                  accentColor: root.accentColor
+                  accentColor: root.controlAccent
                   hairlineColor: root.hairlineColor
                   hoverFill: root.hoverFill
                   mutedInk: root.mutedInk
                   cornerRadius: root.cornerRadius
                   uiFont: root.uiFont
                   copyLabel: strings.t("action.copy")
+                  copyTsvLabel: strings.t("action.copyTsv")
+                  copyCsvLabel: strings.t("action.copyCsv")
+                  runLabel: strings.t("action.runInTerminal")
+                  openLinkLabel: strings.t("action.openLink")
                   onCopyRequested: function(txt) { root.copyText(txt) }
+                  onOpenUrlRequested: function(url) { root.openSafeQrUrl(url) }
+                  onRunCommandRequested: function(cmd) { root.runCommandInTerminal(cmd) }
                 }
               }
 

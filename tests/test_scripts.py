@@ -629,6 +629,17 @@ class ScreenLensTests(unittest.TestCase):
         bad = actions_mod.ephem_read_json("/etc/passwd")
         self.assertFalse(bad["ok"])
 
+        # Interactive terminal command prep uses 0600 file and strict path guard (#39)
+        cmd_path = actions_mod.prepare_run_in_terminal("echo hello")
+        try:
+            self.assertTrue(os.path.isfile(cmd_path))
+            self.assertEqual(stat.S_IMODE(os.stat(cmd_path).st_mode), 0o600)
+            self.assertTrue(actions_mod._cmd_path_valid(cmd_path))
+            self.assertFalse(actions_mod._cmd_path_valid("/etc/passwd"))
+        finally:
+            if os.path.exists(cmd_path):
+                os.unlink(cmd_path)
+
     def test_qml_ui_safety_and_motion_conventions(self):
         qml_files = []
         for dirpath, dirnames, filenames in os.walk(ROOT_DIR):

@@ -16,6 +16,96 @@ import urllib.parse
 
 EPHEM_PREFIX = "/tmp/omarchy-screenlens-ipc-"
 EPHEM_STALE_SECONDS = 60
+CMD_PREFIX = "/tmp/omarchy-screenlens-cmd-"
+
+
+def _cmd_path_valid(path: str) -> bool:
+    p = str(path or "").strip()
+    uid = os.getuid()
+    return bool(re.match(rf"^/tmp/omarchy-screenlens-cmd-{uid}-[0-9]+-[A-Za-z0-9]{{8,16}}\.sh$", p))
+
+
+def prepare_run_in_terminal(command_text: str) -> str:
+    """Write a command snippet to an ephemeral 0600 file for interactive terminal confirmation."""
+    clean = str(command_text or "").strip()
+    if not clean or len(clean) > 4000:
+        raise ValueError("Command is empty or too long")
+    now = time.time()
+    for stale in glob.glob(f"{CMD_PREFIX}{os.getuid()}-*.sh"):
+        try:
+            if now - os.path.getmtime(stale) > EPHEM_STALE_SECONDS:
+                os.unlink(stale)
+        except OSError:
+            pass
+    path = f"{CMD_PREFIX}{os.getuid()}-{int(now * 1000)}-{secrets.token_hex(6)}.sh"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.chmod(path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(clean + "\n")
+    except Exception:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def launch_run_in_terminal(command_text: str) -> int:
+    """Open a visible terminal prompting the user to confirm before running a command."""
+    cmd_path = prepare_run_in_terminal(command_text)
+    term = shutil.which("xdg-terminal-exec")
+    if not term:
+        try:
+            os.unlink(cmd_path)
+        except OSError:
+            pass
+        raise RuntimeError("xdg-terminal-exec is not installed")
+    script_path = os.path.abspath(__file__)
+    subprocess.Popen(
+        [term, "/usr/bin/python3", script_path, "confirm-run", cmd_path],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return 0
+
+
+def confirm_and_run(cmd_path: str) -> int:
+    """Read & unlink the ephemeral command file, show it clearly, and execute only on explicit 'y'."""
+    if not _cmd_path_valid(cmd_path):
+        print("Invalid command path.", flush=True)
+        return 1
+    try:
+        with open(cmd_path, "r", encoding="utf-8") as f:
+            command_text = f.read().strip()
+    finally:
+        try:
+            os.unlink(cmd_path)
+        except OSError:
+            pass
+    if not command_text:
+        print("Command is empty.", flush=True)
+        return 1
+    print("==> ScreenLens: Command from AI answer\n", flush=True)
+    print(command_text + "\n", flush=True)
+    try:
+        reply = input("Run this command? [y/N] ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return 0
+    if reply not in ("y", "yes"):
+        print("Cancelled.", flush=True)
+        return 0
+    print("", flush=True)
+    proc = subprocess.run(["bash", "-lc", command_text])
+    print(f"\n==> Exited with code {proc.returncode}", flush=True)
+    try:
+        input("Press Enter to close...")
+    except (EOFError, KeyboardInterrupt):
+        pass
+    return proc.returncode
 
 
 def _ephem_path_valid(path: str) -> bool:
@@ -441,6 +531,12 @@ def main() -> int:
     p_url = sub.add_parser("open-url")
     p_url.add_argument("url")
 
+    p_run = sub.add_parser("run-in-terminal")
+    p_run.add_argument("command")
+
+    p_crun = sub.add_parser("confirm-run")
+    p_crun.add_argument("path")
+
     p_prep = sub.add_parser("prepare-handoff")
     p_prep.add_argument("file", nargs="?", default="-")
     p_prep.add_argument("--b64", default="")
@@ -478,6 +574,14 @@ def main() -> int:
         except Exception as exc:
             notify_error(f"Could not open URL: {exc}")
             return 1
+    if args.cmd == "run-in-terminal":
+        try:
+            return launch_run_in_terminal(args.command)
+        except Exception as exc:
+            notify_error(f"Could not open terminal: {exc}")
+            return 1
+    if args.cmd == "confirm-run":
+        return confirm_and_run(args.path)
     if args.cmd == "prepare-handoff":
         print(json.dumps(prepare_handoff(args.file, b64_value=args.b64)), flush=True)
         return 0
