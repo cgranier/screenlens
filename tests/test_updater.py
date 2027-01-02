@@ -5,6 +5,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 spec = importlib.util.spec_from_file_location("updater", os.path.join(ROOT_DIR, "scripts/updater.py"))
@@ -86,6 +87,30 @@ class UpdaterTests(unittest.TestCase):
             self.assertFalse(r_live["cached"])
             self.assertTrue(r_live["available"])
             self.assertEqual(r_live["behind"], 2)
+
+    def test_launch_updater_argv_parses_cleanly(self):
+        parser = updater_mod.build_parser()
+        # Both --dir before subcommand and --dir after subcommand must parse cleanly.
+        a1 = parser.parse_args(["--dir", "/tmp/sl", "run-interactive"])
+        self.assertEqual(a1.cmd, "run-interactive")
+        self.assertEqual(a1.dir, "/tmp/sl")
+        a2 = parser.parse_args(["run-interactive", "--dir", "/tmp/sl"])
+        self.assertEqual(a2.cmd, "run-interactive")
+        self.assertEqual(a2.dir, "/tmp/sl")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".git"))
+            with open(os.path.join(tmp, "manifest.json"), "w", encoding="utf-8") as f:
+                json.dump({"id": "io.github.cgranier.screenlens", "version": "0.9.4"}, f)
+            with mock.patch("shutil.which", return_value="/usr/bin/xdg-terminal-exec"), \
+                 mock.patch("subprocess.Popen") as m_popen:
+                res = updater_mod.launch_updater(plugin_dir=tmp)
+                self.assertTrue(res["ok"])
+                spawned = m_popen.call_args[0][0]
+                # Strip [term, python3, script_path] and verify the script parses its own argv!
+                parsed = parser.parse_args(spawned[3:])
+                self.assertEqual(parsed.cmd, "run-interactive")
+                self.assertEqual(parsed.dir, os.path.abspath(tmp))
 
 
 if __name__ == "__main__":

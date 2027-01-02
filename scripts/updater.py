@@ -187,7 +187,7 @@ def launch_updater(plugin_dir: str = PLUGIN_DIR) -> dict:
 
     script_path = os.path.abspath(__file__)
     subprocess.Popen(
-        [term, "/usr/bin/python3", script_path, "run-interactive", "--dir", os.path.abspath(plugin_dir)],
+        [term, "/usr/bin/python3", script_path, "--dir", os.path.abspath(plugin_dir), "run-interactive"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -231,7 +231,7 @@ def run_interactive_update(plugin_dir: str = PLUGIN_DIR, cache_path: str = CACHE
     return 0
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Check for and apply ScreenLens plugin updates.")
     parser.add_argument("--dir", default=PLUGIN_DIR)
     parser.add_argument("--cache", default=CACHE_PATH)
@@ -239,11 +239,22 @@ def main() -> int:
 
     p_check = sub.add_parser("check")
     p_check.add_argument("--force", action="store_true")
+    p_check.add_argument("--dir", default=argparse.SUPPRESS)
+    p_check.add_argument("--cache", default=argparse.SUPPRESS)
 
-    sub.add_parser("apply")
-    sub.add_parser("run-interactive")
+    p_apply = sub.add_parser("apply")
+    p_apply.add_argument("--dir", default=argparse.SUPPRESS)
+    p_apply.add_argument("--cache", default=argparse.SUPPRESS)
 
-    args = parser.parse_args()
+    p_run = sub.add_parser("run-interactive")
+    p_run.add_argument("--dir", default=argparse.SUPPRESS)
+    p_run.add_argument("--cache", default=argparse.SUPPRESS)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
     try:
         if args.cmd == "check":
             res = check_updates(plugin_dir=args.dir, cache_path=args.cache, force=args.force)
@@ -256,7 +267,14 @@ def main() -> int:
         if args.cmd == "run-interactive":
             return run_interactive_update(plugin_dir=args.dir, cache_path=args.cache)
     except Exception as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}), flush=True)
+        if getattr(args, "cmd", "") == "run-interactive":
+            print(f"\nUpdate failed: {exc}", flush=True)
+            try:
+                input("Press Enter to close...")
+            except EOFError:
+                pass
+        else:
+            print(json.dumps({"ok": False, "error": str(exc)}), flush=True)
         return 1
     return 0
 
